@@ -4,7 +4,7 @@ Complete rewrite of Eventfy on branch `rewrite/eventfy-v2`, preserving the core 
 
 ## Architecture
 
-- **Frontend**: React 18, strict TypeScript, Vite 6, Tailwind CSS, React Router 7, `@react-pdf/renderer`, Lucide icons.
+- **Frontend**: React 19, strict TypeScript, Vite 8, Tailwind CSS, React Router 7, `@react-pdf/renderer`, Lucide icons.
 - **Visual Direction**: Engraved open-book Eventfy mark, deep ink green navigation (`#142822`), warm ivory pages (`#faf6ee`), copper accents (`#b46a3c`), editorial serif typography, centered `65ch` reading measure, original layered SVG hero landscape with tiny traveler, distinct SVG illustrated cover art per story, and deterministic hash-to-solid-colour fallbacks under every image and portrait.
 - **Local Loopback Server (`server/`)**: Node HTTP server strictly bound to `127.0.0.1` (refuses non-loopback `HOST`).
   - Atomic JSON file persistence in ignored `data/eventfy-store.json` (`DATA_DIR` configurable).
@@ -12,8 +12,8 @@ Complete rewrite of Eventfy on branch `rewrite/eventfy-v2`, preserving the core 
   - Server-enforced privacy, capacity limits, duplicate-character guard, host-only controls, completion votes, peer-only karma, and idempotent `clientActionId` action processing (survives reload, double-click, racing clients, and retry after `429`).
 - **Narrator Engine (`server/narrator.mjs`)**:
   - Context-aware **offline literary narrator** enabled by default (no credentials required).
-  - Optional server-only **Mistral Small** integration (`MISTRAL_API_KEY`, timeout + single retry, fallback to offline narrator).
-  - Optional image service strictly **off by default** (`IMAGE_SERVICE_ENABLED=false`).
+  - Optional server-only **Mistral Small** integration (`MISTRAL_API_KEY`, timeout + single retry on transient 5xx/timeout; **does not** retry `429` immediately, honoring `Retry-After` cooldown and falling back directly to the offline narrator).
+  - `IMAGE_SERVICE_ENABLED` is currently a **health-endpoint flag only** (strictly `false` by default; no external image generation provider is implemented in this local build). All story covers use local procedural SVG illustrations and portraits use hashed solid-color monogram fallbacks.
   - Zero secrets in client assets.
 
 ## Launch
@@ -55,7 +55,7 @@ Seeded private story invitation code for **The Salt-Vault Ledger** (`/stories/st
 npm run typecheck   # 0 errors (strict TypeScript, app + node)
 npm run lint        # 0 errors (1 fast-refresh warning in StoryPDF.tsx)
 npm run build       # Production bundle built to dist/
-npm test            # 14/14 API integration checks passed
+npm test            # 19/19 API integration checks passed
 npm run test:ui     # All 10 SPA routes, secret scan & seeded privacy passed
 ```
 

@@ -22,7 +22,6 @@ import {
 import { Layout } from '../components/Layout';
 import { StoryCover } from '../components/StoryCover';
 import { FallbackImage } from '../components/FallbackImage';
-import { downloadStoryPdf } from '../components/StoryPDF';
 import { api, ApiError, getSessionToken } from '../lib/api';
 import {
   createClientActionId,
@@ -61,6 +60,7 @@ export default function StorySession() {
   const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [nowTick, setNowTick] = useState(() => Date.now());
   const endRef = useRef<HTMLDivElement | null>(null);
+  const activeInFlightIds = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const hasCooldown = pending.some((p) => p.retryAt && p.retryAt > Date.now());
@@ -74,26 +74,53 @@ export default function StorySession() {
     setLoading(true);
     setError(null);
     setPrivateLocked(false);
+    setPending([]);
     try {
       const res = await api.getStory(id);
       setStory(res.story);
       setCharacters(res.characters);
       setMessages(res.messages);
 
-      // Reconcile local durable queue (scoped to this tab's user) against confirmed server messages
-      const localPending = getPendingActions(id, user?.id);
-      const confirmedIds = new Set(res.messages.map((m) => m.clientActionId).filter(Boolean));
+      // Reconcile local durable queue strictly for this signed-in user + story
+      const localPending = getPendingActions(user?.id, id);
+      const confirmedIds = new Set(
+        res.messages
+          .filter((m) => m.role === 'action' && m.status === 'confirmed' && (!user?.id || m.userId === user.id))
+          .map((m) => m.clientActionId)
+          .filter(Boolean)
+      );
       const merged: PendingActionRecord[] = [];
       for (const item of localPending) {
         if (confirmedIds.has(item.clientActionId)) {
-          removePendingAction(id, item.clientActionId);
+          removePendingAction(user?.id, id, item.clientActionId);
+        } else if (item.status === 'pending' && !activeInFlightIds.current.has(item.clientActionId)) {
+          // Interrupted before completing (even if the server never received it): surface Retry immediately.
+          const recoverable: PendingActionRecord = {
+            ...item,
+            status: 'failed',
+            error: item.error || 'This action did not finish before the page reloaded. Retry safely.',
+          };
+          upsertPendingAction(user?.id, recoverable);
+          merged.push(recoverable);
         } else {
           merged.push(item);
         }
       }
-      for (const sp of res.pendingActions || []) {
-        if (!confirmedIds.has(sp.clientActionId) && !merged.some((m) => m.clientActionId === sp.clientActionId)) {
-          merged.push(sp);
+      if (user?.id) {
+        for (const sp of res.pendingActions || []) {
+          if (sp.userId && sp.userId !== user.id) continue;
+          if (!confirmedIds.has(sp.clientActionId) && !merged.some((m) => m.clientActionId === sp.clientActionId)) {
+            const recoverable: PendingActionRecord =
+              sp.status === 'pending' && !activeInFlightIds.current.has(sp.clientActionId)
+                ? {
+                    ...sp,
+                    userId: user.id,
+                    status: 'failed',
+                    error: sp.error || 'This action is waiting to be recovered. Retry safely.',
+                  }
+                : { ...sp, userId: user.id };
+            merged.push(recoverable);
+          }
         }
       }
       setPending(merged);
@@ -115,22 +142,28 @@ export default function StorySession() {
     };
   }, [loadSession, user]);
 
-  // Scoped realtime EventSource listener with strict cleanup on navigation/unmount
+  // Scoped realtime EventSource listener with strict cleanup on navigation/unmount/identity switch
   useEffect(() => {
     if (!id || privateLocked || loading) return;
+    let disposed = false;
     const token = getSessionToken();
     const qs = token ? `?session=${encodeURIComponent(token)}` : '';
     const es = new EventSource(`/api/stories/${encodeURIComponent(id)}/events${qs}`);
 
-    es.addEventListener('connected', () => setLiveStatus('live'));
-    es.onerror = () => setLiveStatus('offline');
+    es.addEventListener('connected', () => {
+      if (!disposed) setLiveStatus('live');
+    });
+    es.onerror = () => {
+      if (!disposed) setLiveStatus('offline');
+    };
 
     es.addEventListener('message_created', (ev) => {
+      if (disposed) return;
       try {
         const { message } = JSON.parse((ev as MessageEvent).data) as { message: StoryMessage };
         setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
-        if (message.clientActionId) {
-          removePendingAction(id, message.clientActionId);
+        if (message.clientActionId && user?.id && message.userId === user.id && message.status === 'confirmed') {
+          removePendingAction(user.id, id, message.clientActionId);
           setPending((prev) => prev.filter((p) => p.clientActionId !== message.clientActionId));
         }
       } catch {
@@ -139,6 +172,7 @@ export default function StorySession() {
     });
 
     es.addEventListener('story_updated', (ev) => {
+      if (disposed) return;
       try {
         const { story: nextStory } = JSON.parse((ev as MessageEvent).data) as { story: Story };
         setStory((prev) => (prev ? { ...prev, ...nextStory, isHost: prev.isHost, isJoined: prev.isJoined, myCharacterId: prev.myCharacterId, myCharacterName: prev.myCharacterName } : nextStory));
@@ -148,6 +182,7 @@ export default function StorySession() {
     });
 
     es.addEventListener('character_joined', (ev) => {
+      if (disposed) return;
       try {
         const { character } = JSON.parse((ev as MessageEvent).data) as { character: Character };
         setCharacters((prev) => (prev.some((c) => c.id === character.id) ? prev : [...prev, character]));
@@ -157,6 +192,7 @@ export default function StorySession() {
     });
 
     es.addEventListener('karma_updated', (ev) => {
+      if (disposed) return;
       try {
         const { messageId, karmaCount } = JSON.parse((ev as MessageEvent).data) as { messageId: string; karmaCount: number };
         setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, karmaCount } : m)));
@@ -166,21 +202,23 @@ export default function StorySession() {
     });
 
     es.addEventListener('story_restarted', () => {
-      void loadSession();
+      if (!disposed) void loadSession();
     });
 
     return () => {
+      disposed = true;
       es.close();
       setLiveStatus('offline');
     };
-  }, [id, privateLocked, loading, loadSession]);
+  }, [id, privateLocked, loading, loadSession, user?.id]);
 
   const sendActionRecord = async (record: PendingActionRecord) => {
-    if (!id) return;
+    if (!id || !user?.id) return;
     setSubmitting(true);
     setError(null);
-    const activeRec: PendingActionRecord = { ...record, status: 'pending', error: undefined };
-    upsertPendingAction(activeRec);
+    activeInFlightIds.current.add(record.clientActionId);
+    const activeRec: PendingActionRecord = { ...record, userId: user.id, status: 'pending', error: undefined };
+    upsertPendingAction(user.id, activeRec);
     setPending((prev) => {
       const idx = prev.findIndex((p) => p.clientActionId === activeRec.clientActionId);
       if (idx >= 0) {
@@ -196,7 +234,7 @@ export default function StorySession() {
         clientActionId: activeRec.clientActionId,
         content: activeRec.content,
       });
-      removePendingAction(id, activeRec.clientActionId);
+      removePendingAction(user.id, id, activeRec.clientActionId);
       setPending((prev) => prev.filter((p) => p.clientActionId !== activeRec.clientActionId));
       setMessages((prev) => {
         const next = [...prev];
@@ -218,10 +256,11 @@ export default function StorySession() {
         retryAt: waitSecs ? Date.now() + waitSecs * 1000 : undefined,
         error: err instanceof Error ? err.message : 'Unable to submit action. Retry safely.',
       };
-      upsertPendingAction(failedRec);
+      upsertPendingAction(user.id, failedRec);
       setNowTick(Date.now());
       setPending((prev) => prev.map((p) => (p.clientActionId === failedRec.clientActionId ? failedRec : p)));
     } finally {
+      activeInFlightIds.current.delete(record.clientActionId);
       setSubmitting(false);
     }
   };
@@ -266,8 +305,11 @@ export default function StorySession() {
     setExportBusy(true);
     setExportOpen(false);
     try {
-      const data = await api.exportStory(id, mode);
-      await downloadStoryPdf(data);
+      const [data, pdfMod] = await Promise.all([
+        api.exportStory(id, mode),
+        import('../components/StoryPDF'),
+      ]);
+      await pdfMod.downloadStoryPdf(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'PDF export failed');
     } finally {
@@ -380,6 +422,7 @@ export default function StorySession() {
                 <button
                   type="button"
                   disabled={exportBusy}
+                  aria-label="Export story"
                   onClick={() => setExportOpen((v) => !v)}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium text-ink-700 hover:bg-ivory-200 border border-ivory-300"
                 >
@@ -409,6 +452,7 @@ export default function StorySession() {
               <button
                 type="button"
                 onClick={() => setNotesOpen((v) => !v)}
+                aria-label="Cast and quest notes"
                 aria-expanded={notesOpen}
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium border transition-colors ${
                   notesOpen
@@ -645,7 +689,7 @@ export default function StorySession() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (id) removePendingAction(id, item.clientActionId);
+                              if (id && user?.id) removePendingAction(user.id, id, item.clientActionId);
                               setPending((prev) => prev.filter((p) => p.clientActionId !== item.clientActionId));
                             }}
                             className="text-[11px] text-ink-600 hover:text-ink-900"

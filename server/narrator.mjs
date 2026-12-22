@@ -3,6 +3,18 @@
 
 const DEFAULT_MISTRAL_ENDPOINT = 'https://api.mistral.ai/v1/chat/completions';
 const DEFAULT_MISTRAL_MODEL = 'mistral-small-latest';
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 30_000;
+
+let mistralCooldownUntil = 0;
+
+function parseRetryAfterMs(headerValue) {
+  if (!headerValue) return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+  const seconds = Number(headerValue);
+  if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+  const dateMs = Date.parse(headerValue);
+  if (Number.isFinite(dateMs) && dateMs > Date.now()) return dateMs - Date.now();
+  return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+}
 
 function pick(list, seed) {
   let h = 0;
@@ -103,6 +115,10 @@ export function buildOfflineFinale({ story, characters, messages }) {
 async function callMistralSmall(messages, { timeoutMs }) {
   const apiKey = process.env.MISTRAL_API_KEY;
   if (!apiKey) return null;
+  if (Date.now() < mistralCooldownUntil) {
+    // Respect active Retry-After cooldown; fall back to offline narrator immediately.
+    return null;
+  }
 
   const endpoint = process.env.MISTRAL_ENDPOINT || DEFAULT_MISTRAL_ENDPOINT;
   const model = process.env.MISTRAL_MODEL || DEFAULT_MISTRAL_MODEL;
@@ -125,7 +141,15 @@ async function callMistralSmall(messages, { timeoutMs }) {
         }),
         signal: controller.signal,
       });
-      if (res.status === 429 || res.status >= 500) {
+      if (res.status === 429) {
+        const cooldownMs = parseRetryAfterMs(res.headers.get('retry-after'));
+        mistralCooldownUntil = Date.now() + cooldownMs;
+        const err = new Error(`Mistral rate limited (429); cooling down for ${Math.ceil(cooldownMs / 1000)}s`);
+        err.retryable = false;
+        err.status = 429;
+        throw err;
+      }
+      if (res.status >= 500) {
         const err = new Error(`Mistral transient error ${res.status}`);
         err.retryable = true;
         err.status = res.status;
@@ -146,6 +170,10 @@ async function callMistralSmall(messages, { timeoutMs }) {
   try {
     return await attempt();
   } catch (err) {
+    // Do not retry 429 immediately; only retry transient 5xx / timeout errors once.
+    if (err?.status === 429) {
+      throw err;
+    }
     if (err?.retryable || err?.name === 'AbortError') {
       return await attempt();
     }
