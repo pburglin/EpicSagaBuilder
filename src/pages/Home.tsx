@@ -53,7 +53,20 @@ export default function Home() {
   }, [user]);
 
   const heroStory = stories[slideIndex % Math.max(1, stories.length)] || null;
-  const shelfStories = stories.filter((s) => s.id !== heroStory?.id).slice(0, 4);
+  // Exclude hero story AND deduplicate by artwork URL so no repeated cover art sits side by side.
+  const shelfStories = (() => {
+    const usedArt = new Set<string>(heroStory ? [getStoryArtUrl(heroStory)] : []);
+    const result: Story[] = [];
+    for (const s of stories) {
+      if (s.id === heroStory?.id) continue;
+      const art = getStoryArtUrl(s);
+      if (usedArt.has(art)) continue;
+      usedArt.add(art);
+      result.push(s);
+      if (result.length >= 3) break;
+    }
+    return result;
+  })();
 
   const prevSlide = () => {
     if (stories.length <= 1) return;
@@ -65,27 +78,33 @@ export default function Home() {
     setSlideIndex((i) => (i + 1) % stories.length);
   };
 
+  const routeWithFreshStory = async (storyId: string) => {
+    try {
+      const { story: fresh } = await api.getStory(storyId);
+      if (fresh.isJoined || fresh.status === 'completed' || fresh.status === 'archived') {
+        navigate(`/stories/${fresh.id}/session`);
+      } else if (fresh.characterCount < fresh.maxPlayers) {
+        navigate(`/stories/${fresh.id}/create-character`);
+      } else {
+        navigate(`/stories/${fresh.id}`);
+      }
+    } catch {
+      navigate(`/stories/${storyId}`);
+    }
+  };
+
   const handlePlayNow = () => {
     if (!heroStory) {
       navigate('/stories/new');
       return;
     }
-    const routeAfter = () => {
-      if (heroStory.isJoined || heroStory.status === 'completed' || heroStory.status === 'archived') {
-        navigate(`/stories/${heroStory.id}/session`);
-      } else if (heroStory.characterCount < heroStory.maxPlayers) {
-        navigate(`/stories/${heroStory.id}/create-character`);
-      } else {
-        navigate(`/stories/${heroStory.id}/session`);
-      }
-    };
     if (!user) {
       openAuthModal(() => {
-        navigate(`/stories/${heroStory.id}`);
+        void routeWithFreshStory(heroStory.id);
       });
       return;
     }
-    routeAfter();
+    void routeWithFreshStory(heroStory.id);
   };
 
   return (
@@ -97,28 +116,55 @@ export default function Home() {
           if (e.key === 'ArrowLeft') prevSlide();
           if (e.key === 'ArrowRight') nextSlide();
         }}
-        className="relative w-full min-h-[500px] sm:min-h-[540px] lg:min-h-[570px] flex items-end overflow-hidden bg-night-950"
+        className="relative w-full min-h-[480px] sm:min-h-[540px] lg:min-h-[570px] flex flex-col justify-end overflow-hidden bg-night-950"
       >
         {heroStory && (
           <img
             key={heroStory.id}
             src={getStoryArtUrl(heroStory)}
             alt={heroStory.title}
-            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
+            className="hidden sm:block absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
             style={{
-              objectPosition: heroStory.id === 'story-saltmere' ? '72% 28%' : 'center center',
+              objectPosition: heroStory.id === 'story-saltmere' ? '82% 22%' : 'center center',
             }}
           />
         )}
 
-        {/* Painterly directional fade: dark on left for typography, near black at bottom into shelf */}
+        {/* Mobile dedicated art frame positioned so the ranger's face and lantern sit clearly above the title */}
+        {heroStory && (
+          <div className="sm:hidden relative w-full h-72 overflow-hidden bg-night-950">
+            <img
+              key={`${heroStory.id}-mobile`}
+              src={getStoryArtUrl(heroStory)}
+              alt={heroStory.title}
+              className="w-full h-full object-cover"
+              style={{
+                objectPosition: heroStory.id === 'story-saltmere' ? '87% 12%' : 'center center',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-night-950 via-transparent to-transparent"
+            />
+          </div>
+        )}
+
+        {/* Left-weighted scrim keeps title legible while leaving lighthouse, lantern and ranger bright */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-night-950 via-night-950/75 to-night-950/15"
+          className="hidden sm:block absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(8,13,23,0.9) 0%, rgba(8,13,23,0.68) 28%, rgba(8,13,23,0.18) 50%, rgba(8,13,23,0) 68%)',
+          }}
         />
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-t from-night-950 via-night-950/25 to-night-950/35"
+          className="hidden sm:block absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(8,13,23,0.14) 0%, rgba(8,13,23,0) 22%, rgba(8,13,23,0) 68%, rgba(8,13,23,0.96) 100%)',
+          }}
         />
 
         {/* Subtle drifting lantern motes */}
@@ -139,7 +185,7 @@ export default function Home() {
           ))}
         </div>
 
-        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-10 sm:pb-12">
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-24 pb-10 sm:pb-12">
           {loading ? (
             <div className="max-w-xl space-y-4 animate-pulse">
               <div className="h-3 w-40 bg-night-700" />
@@ -234,7 +280,7 @@ export default function Home() {
             <div className="flex items-center gap-3">
               <span className="w-2 h-2 rotate-45 bg-gold-500" aria-hidden="true" />
               <h2 id="shelf-heading" className="font-display text-lg sm:text-xl tracking-[0.08em] text-parchment-100">
-                Other open worlds
+                More adventures
               </h2>
             </div>
             <Link

@@ -565,7 +565,7 @@ export default function StorySession() {
                           <span className="inline-flex items-center gap-2">
                             <span className="tracking-wide">{msg.isFinale ? 'Ending' : 'Narrator'}</span>
                             {msg.provider === 'offline-narrator' && (
-                              <span className="text-[11px] text-steel-500 border-l border-night-600 pl-2">
+                              <span className="text-[11px] text-steel-400 border-l border-night-600 pl-2">
                                 Offline narrator
                               </span>
                             )}
@@ -745,7 +745,7 @@ export default function StorySession() {
               {user && (
                 <p className="text-xs text-steel-400 px-1">
                   Your karma balance: <span className="text-gold-300 font-medium">{user.karmaBalance} pts</span>
-                  <span className="block text-[11px] text-steel-500 mt-0.5">Peer votes cost 1 point. Withdrawing refunds it.</span>
+                  <span className="block text-[11px] text-steel-400 mt-0.5">Peer votes cost 1 point. Withdrawing refunds it.</span>
                 </p>
               )}
             </div>
