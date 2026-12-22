@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  BookOpen,
   CheckCircle2,
   Copy,
   Archive,
@@ -11,12 +10,11 @@ import {
   Users,
   Vote,
   KeyRound,
-  UserPlus,
 } from 'lucide-react';
 import { Layout } from '../components/Layout';
-import { StoryCover } from '../components/StoryCover';
 import { FallbackImage } from '../components/FallbackImage';
 import { api, ApiError } from '../lib/api';
+import { getStoryArtUrl } from '../lib/artwork';
 import { useAuth } from '../contexts/AuthContext';
 import type { Character, Story, StoryInvite } from '../types';
 
@@ -52,7 +50,7 @@ export default function StoryDetails() {
       if (err instanceof ApiError && err.status === 403 && err.code === 'PRIVATE_STORY') {
         setPrivateLocked(true);
       } else {
-        setError(err instanceof Error ? err.message : 'Unable to load story');
+        setError(err instanceof Error ? err.message : 'Could not load this adventure.');
       }
     } finally {
       setLoading(false);
@@ -70,10 +68,10 @@ export default function StoryDetails() {
     setError(null);
     try {
       await api.unlockStory(id, inviteInput.trim());
-      setNotice('Invitation accepted. Opening the chronicle…');
+      setNotice('Invitation accepted.');
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid invite code');
+      setError(err instanceof Error ? err.message : 'That invitation code did not work.');
     } finally {
       setBusy(false);
     }
@@ -88,11 +86,11 @@ export default function StoryDetails() {
       if (action === 'start') {
         const res = await api.startStory(id);
         setStory(res.story);
-        setNotice('Story is now active.');
+        setNotice('Adventure opened for active play.');
       } else if (action === 'complete') {
         const res = await api.completeStory(id);
         setStory(res.story);
-        setNotice('Finale written. This story is now a read-only finished book.');
+        setNotice('Finale written. The book is now read-only.');
       } else if (action === 'clone') {
         const res = await api.cloneStory(id);
         navigate(`/stories/${res.story.id}`);
@@ -100,19 +98,19 @@ export default function StoryDetails() {
       } else if (action === 'archive') {
         const res = await api.archiveStory(id);
         setStory(res.story);
-        setNotice('Story moved to the archive.');
+        setNotice('Moved to archived chronicles.');
       } else if (action === 'restart') {
         const res = await api.restartStory(id);
         setStory(res.story);
         setConfirmRestart(false);
-        setNotice('Story restarted with the original setup and cast preserved.');
+        setNotice('Restarted from the opening scene with the same cast.');
       } else if (action === 'invite') {
         const res = await api.createInvite(id);
         setInvites((prev) => [...prev, res.invite]);
         setNotice(`Invite code created: ${res.invite.code}`);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed');
+      setError(err instanceof Error ? err.message : 'Could not complete that change.');
     } finally {
       setBusy(false);
     }
@@ -130,7 +128,7 @@ export default function StoryDetails() {
       const res = await api.voteComplete(id);
       setStory(res.story);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to record vote');
+      setError(err instanceof Error ? err.message : 'Could not record vote.');
     } finally {
       setBusy(false);
     }
@@ -139,8 +137,8 @@ export default function StoryDetails() {
   if (loading) {
     return (
       <Layout>
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
-          <div className="h-64 rounded-md bg-ivory-200 border border-ivory-300 animate-pulse" />
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-16">
+          <div className="h-72 bg-night-900 border border-night-700 animate-pulse" />
         </div>
       </Layout>
     );
@@ -149,59 +147,43 @@ export default function StoryDetails() {
   if (privateLocked) {
     return (
       <Layout>
-        <div className="max-w-md mx-auto px-4 sm:px-6 py-16">
-          <div className="bg-ivory-50 border border-ivory-300 rounded-md p-6 sm:p-8 space-y-4 text-center">
-            <div className="mx-auto w-12 h-12 rounded-full bg-forest-900 text-copper-400 flex items-center justify-center">
+        <div className="max-w-md mx-auto px-4 py-20">
+          <div className="panel-watch p-8 space-y-5 text-center border-gold-500/35">
+            <div className="mx-auto w-12 h-12 rounded-full border border-gold-500/50 bg-night-950 text-gold-400 flex items-center justify-center">
               <Lock className="h-5 w-5" />
             </div>
-            <h1 className="font-editorial text-2xl font-semibold text-forest-900">
-              Private Chronicle
-            </h1>
-            <p className="text-sm text-ink-600 leading-relaxed">
-              This story requires an invitation code to read or take a seat.
-              {!user && ' Sign in first so your access is saved to your local account.'}
+            <h1 className="font-display text-2xl tracking-wide text-parchment-50">By invitation only</h1>
+            <p className="font-prose text-base text-steel-300 leading-relaxed">
+              Enter the code from your host to read or join this chronicle.
             </p>
             {error && (
-              <div role="alert" className="text-sm text-red-900 bg-red-50 border border-red-200 rounded px-3 py-2 text-left">
+              <div role="alert" className="text-sm text-red-200 bg-red-950/60 border border-red-500/40 px-3 py-2 text-left">
                 {error}
               </div>
             )}
             <form onSubmit={(e) => void handleUnlock(e)} className="space-y-3 text-left">
-              <label htmlFor="invite-code" className="block text-xs font-medium text-ink-700 uppercase tracking-wider">
-                Invitation Code
+              <label htmlFor="invite-code" className="block text-xs uppercase tracking-wider text-steel-400">
+                Invite code
               </label>
               <input
                 id="invite-code"
                 type="text"
                 value={inviteInput}
                 onChange={(e) => setInviteInput(e.target.value)}
-                placeholder="e.g. SALTVAULT-26"
+                placeholder="SALTVAULT-26"
                 required
-                className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm tracking-wider uppercase"
+                className="w-full min-h-[44px] px-3.5 bg-night-950 border border-night-600 text-sm tracking-widest uppercase text-parchment-100 focus:border-gold-500"
               />
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full py-2.5 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-60"
-              >
-                <KeyRound className="h-4 w-4 text-copper-400" />
-                Unlock story
+              <button type="submit" disabled={busy} className="btn-amber w-full">
+                <KeyRound className="h-4 w-4" />
+                Unlock adventure
               </button>
             </form>
             {!user && (
-              <button
-                type="button"
-                onClick={openAuthModal}
-                className="text-sm text-copper-700 underline underline-offset-4"
-              >
-                Sign in with a demo account
+              <button type="button" onClick={() => openAuthModal()} className="text-xs text-gold-400 underline underline-offset-4 min-h-[44px]">
+                Sign in first
               </button>
             )}
-            <div>
-              <Link to="/stories" className="text-xs text-ink-500 hover:text-ink-900">
-                Back to shelf
-              </Link>
-            </div>
           </div>
         </div>
       </Layout>
@@ -211,12 +193,10 @@ export default function StoryDetails() {
   if (!story) {
     return (
       <Layout>
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
-          <h1 className="font-editorial text-2xl text-forest-900">Story unavailable</h1>
-          <p className="text-sm text-ink-600">{error || 'This chronicle could not be found.'}</p>
-          <Link to="/stories" className="inline-block text-sm text-copper-700 underline underline-offset-4">
-            Return to shelf
-          </Link>
+        <div className="max-w-lg mx-auto px-4 py-20 text-center space-y-4">
+          <h1 className="font-display text-2xl text-parchment-50">Adventure not found</h1>
+          <p className="text-sm text-steel-400">{error || 'This chronicle does not exist or has been removed.'}</p>
+          <Link to="/stories" className="btn-watch">Back to adventures</Link>
         </div>
       </Layout>
     );
@@ -228,117 +208,101 @@ export default function StoryDetails() {
 
   return (
     <Layout>
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-        <Link to="/stories" className="inline-flex items-center gap-1.5 text-sm text-ink-600 hover:text-forest-900">
-          <ArrowLeft className="h-4 w-4" /> Back to shelf
-        </Link>
+      {/* Full-width cinematic lobby header */}
+      <div className="relative w-full min-h-[340px] sm:min-h-[380px] flex items-end overflow-hidden bg-night-950 border-b border-night-700">
+        <img
+          src={getStoryArtUrl(story)}
+          alt={story.title}
+          className="absolute inset-0 w-full h-full object-cover"
+          style={{ objectPosition: story.id === 'story-saltmere' ? '72% 28%' : 'center center' }}
+        />
+        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-night-950 via-night-950/75 to-night-950/25" />
+        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-night-950 via-night-950/35 to-transparent" />
 
+        <div className="relative z-10 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-8 space-y-4">
+          <Link to="/stories" className="inline-flex items-center gap-1.5 text-xs tracking-wider uppercase text-steel-300 hover:text-gold-300 min-h-[44px]">
+            <ArrowLeft className="h-3.5 w-3.5" /> Adventures
+          </Link>
+          <div className="max-w-2xl space-y-3">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-gold-400 tracking-wider uppercase">
+              <span>{story.tone}</span>
+              <span className="text-steel-500">·</span>
+              <span className="text-steel-300 normal-case">Hosted by {story.hostName}</span>
+              {story.isPrivate && (
+                <>
+                  <span className="text-steel-500">·</span>
+                  <span className="inline-flex items-center gap-1"><Lock className="h-3 w-3" /> Private</span>
+                </>
+              )}
+            </div>
+            <h1 className="font-display text-3xl sm:text-5xl text-parchment-50 leading-tight">
+              {story.title}
+            </h1>
+            <p className="font-prose text-lg text-parchment-100/90 leading-relaxed">{story.premise}</p>
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              {story.isJoined || isClosed ? (
+                <Link to={`/stories/${story.id}/session`} className="btn-amber">
+                  {isClosed ? 'Read finished book' : 'Enter chapter'}
+                </Link>
+              ) : !isFull ? (
+                <Link to={`/stories/${story.id}/create-character`} className="btn-amber">
+                  Join table ({characters.length}/{story.maxPlayers})
+                </Link>
+              ) : (
+                <span className="btn-watch opacity-70 pointer-events-none">
+                  Table full ({characters.length}/{story.maxPlayers})
+                </span>
+              )}
+              {!story.isJoined && !isClosed && (
+                <Link to={`/stories/${story.id}/session`} className="btn-watch">
+                  Read so far
+                </Link>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
         {error && (
-          <div role="alert" className="p-3.5 rounded border border-red-200 bg-red-50 text-sm text-red-900">
+          <div role="alert" className="p-3.5 border border-red-500/40 bg-red-950/50 text-sm text-red-200">
             {error}
           </div>
         )}
         {notice && (
-          <div role="status" className="p-3.5 rounded border border-forest-600/30 bg-forest-100 text-sm text-forest-900">
+          <div role="status" className="p-3.5 border border-gold-500/40 bg-night-850 text-sm text-gold-300">
             {notice}
           </div>
         )}
 
-        <div className="bg-ivory-50 border border-ivory-300 rounded-md overflow-hidden">
-          <div className="grid grid-cols-1 md:grid-cols-12">
-            <div className="md:col-span-5">
-              <StoryCover title={story.title} theme={story.theme} variant={story.coverVariant} className="w-full h-56 md:h-full min-h-[240px]" />
-            </div>
-            <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-5">
-              <div>
-                <div className="flex flex-wrap items-center gap-2 text-xs mb-2">
-                  <span className="px-2 py-0.5 rounded bg-forest-100 text-forest-900 font-medium capitalize">
-                    {story.status}
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-copper-100 text-copper-700 font-medium">
-                    {story.tone}
-                  </span>
-                  {story.isPrivate && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-forest-900 text-ivory-100">
-                      <Lock className="h-3 w-3 text-copper-400" /> Private
-                    </span>
-                  )}
-                  <span className="text-ink-500">Hosted by {story.hostName}</span>
-                </div>
-                <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-ink-900 mb-3">
-                  {story.title}
-                </h1>
-                <p className="text-sm text-ink-700 leading-relaxed mb-4">{story.premise}</p>
-                <div className="border-l-2 border-copper-500 pl-3.5 py-0.5">
-                  <p className="text-xs uppercase tracking-wider text-copper-700 font-medium">Main Quest</p>
-                  <p className="font-editorial text-base text-ink-900 mt-0.5">{story.mainQuest}</p>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-2">
-                {story.isJoined || isClosed ? (
-                  <Link
-                    to={`/stories/${story.id}/session`}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium transition-colors"
-                  >
-                    <BookOpen className="h-4 w-4 text-copper-400" />
-                    {isClosed ? 'Read finished book' : 'Enter reading view'}
-                  </Link>
-                ) : !isFull ? (
-                  <Link
-                    to={`/stories/${story.id}/create-character`}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-copper-500 hover:bg-copper-600 text-ivory-50 text-sm font-medium transition-colors"
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Take a seat ({characters.length}/{story.maxPlayers})
-                  </Link>
-                ) : (
-                  <span className="inline-flex items-center gap-2 px-4 py-2 rounded bg-ivory-200 border border-ivory-300 text-sm text-ink-600">
-                    Table is full ({characters.length}/{story.maxPlayers})
-                  </span>
-                )}
-                {!story.isJoined && !isClosed && (
-                  <Link
-                    to={`/stories/${story.id}/session`}
-                    className="text-sm text-forest-800 hover:text-copper-700 font-medium underline underline-offset-4"
-                  >
-                    Read so far
-                  </Link>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Cast & Table Notes */}
           <div className="lg:col-span-2 space-y-6">
-            <section className="bg-ivory-50 border border-ivory-300 rounded-md p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="font-editorial text-xl font-semibold text-forest-900 flex items-center gap-2">
-                  <Users className="h-4 w-4 text-copper-600" /> Cast ({characters.length}/{story.maxPlayers})
+            <section className="panel-watch p-6 space-y-3 border-l-2 border-l-gold-500">
+              <h2 className="font-display text-lg tracking-wide text-gold-400">The Quest</h2>
+              <p className="font-prose text-lg text-parchment-100 leading-relaxed">{story.mainQuest}</p>
+            </section>
+
+            <section className="panel-watch p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-lg tracking-wide text-parchment-50 flex items-center gap-2">
+                  <Users className="h-4 w-4 text-gold-400" /> Cast ({characters.length}/{story.maxPlayers})
                 </h2>
-                <span className="text-xs text-ink-500">Round {story.round}</span>
+                <span className="text-xs text-steel-400">Round {story.round}</span>
               </div>
               {characters.length === 0 ? (
-                <p className="text-sm text-ink-500 italic">No authors have seated a character yet.</p>
+                <p className="font-prose italic text-base text-steel-400">No characters seated yet.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {characters.map((char) => (
-                    <div key={char.id} className="p-3 rounded border border-ivory-200 bg-ivory-100/70 flex items-start gap-3">
-                      <FallbackImage
-                        src={char.portraitUrl}
-                        alt={char.name}
-                        seed={char.portraitSeed}
-                        className="w-10 h-10 rounded-full"
-                      />
+                    <div key={char.id} className="p-3.5 bg-night-950/60 border border-night-600/80 flex items-start gap-3">
+                      <FallbackImage src={char.portraitUrl} alt={char.name} seed={char.portraitSeed} className="w-11 h-11 rounded-full" />
                       <div className="min-w-0">
-                        <p className="font-medium text-sm text-ink-900 truncate">{char.name}</p>
-                        <p className="text-xs text-copper-700">
+                        <p className="font-display text-sm text-parchment-100 truncate">{char.name}</p>
+                        <p className="text-xs text-gold-400/90 mt-0.5">
                           {char.ancestry} {char.roleClass}
                         </p>
                         {char.motivation && (
-                          <p className="text-xs text-ink-600 mt-1 line-clamp-2">{char.motivation}</p>
+                          <p className="font-prose text-sm text-steel-300 mt-1 line-clamp-2">{char.motivation}</p>
                         )}
                       </div>
                     </div>
@@ -347,125 +311,68 @@ export default function StoryDetails() {
               )}
             </section>
 
-            <section className="bg-ivory-50 border border-ivory-300 rounded-md p-6 space-y-3">
-              <h2 className="font-editorial text-xl font-semibold text-forest-900">World &amp; Table Notes</h2>
-              {story.storyMechanics && (
-                <p className="text-sm text-ink-700 leading-relaxed">{story.storyMechanics}</p>
-              )}
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-ivory-200">
-                <div>
-                  <dt className="uppercase tracking-wider text-ink-500">Visual Style</dt>
-                  <dd className="text-ink-800 font-medium mt-0.5">{story.imageStyle}</dd>
-                </div>
-                <div>
-                  <dt className="uppercase tracking-wider text-ink-500">Allowed Classes</dt>
-                  <dd className="text-ink-800 mt-0.5">{story.allowedClasses.join(', ')}</dd>
-                </div>
-                <div>
-                  <dt className="uppercase tracking-wider text-ink-500">Allowed Ancestries</dt>
-                  <dd className="text-ink-800 mt-0.5">{story.allowedAncestries.join(', ')}</dd>
-                </div>
-                <div>
-                  <dt className="uppercase tracking-wider text-ink-500">Activity</dt>
-                  <dd className="text-ink-800 mt-0.5">{story.messageCount} entries recorded</dd>
-                </div>
-              </dl>
-            </section>
+            {story.storyMechanics && (
+              <section className="panel-watch p-6 space-y-2">
+                <h2 className="font-display text-lg tracking-wide text-parchment-50">Table rules</h2>
+                <p className="text-sm text-steel-300 leading-relaxed">{story.storyMechanics}</p>
+              </section>
+            )}
           </div>
 
-          {/* Participation & Host Controls */}
           <div className="space-y-4">
             {!isClosed && (story.isJoined || story.isHost) && (
-              <section className="bg-ivory-50 border border-ivory-300 rounded-md p-5 space-y-3">
-                <h2 className="font-editorial text-lg font-semibold text-forest-900 flex items-center gap-2">
-                  <Vote className="h-4 w-4 text-copper-600" /> Completion Vote
+              <section className="panel-watch p-5 space-y-3">
+                <h2 className="font-display text-base tracking-wide text-parchment-50 flex items-center gap-2">
+                  <Vote className="h-4 w-4 text-gold-400" /> Ready to conclude?
                 </h2>
-                <p className="text-xs text-ink-600">
-                  {story.completionVotes.length} vote{story.completionVotes.length === 1 ? '' : 's'} cast. The host finalizes the ending.
+                <p className="text-xs text-steel-400 leading-relaxed">
+                  {story.completionVotes.length} vote{story.completionVotes.length === 1 ? '' : 's'} cast. The host writes the final call.
                 </p>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleVote()}
-                  className={`w-full py-2 rounded text-sm font-medium border transition-colors ${
-                    myVote
-                      ? 'bg-copper-100 border-copper-500 text-copper-700'
-                      : 'bg-white border-ivory-400 text-ink-800 hover:border-forest-700'
-                  }`}
+                  className="btn-watch w-full !text-xs"
                 >
-                  {myVote ? 'Withdraw completion vote' : 'Vote to conclude story'}
+                  {myVote ? 'Withdraw vote' : 'Vote to finish'}
                 </button>
               </section>
             )}
 
             {story.isHost && (
-              <section className="bg-ivory-50 border border-forest-700/30 rounded-md p-5 space-y-3">
-                <h2 className="font-editorial text-lg font-semibold text-forest-900">Host Controls</h2>
+              <section className="panel-watch p-5 space-y-3 border-gold-500/25">
+                <h2 className="font-display text-base tracking-wide text-gold-400">Host desk</h2>
                 <div className="space-y-2">
                   {story.status === 'open' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleHostAction('start')}
-                      className="w-full py-2 px-3 rounded border border-ivory-400 bg-white hover:border-forest-700 text-sm text-left flex items-center gap-2"
-                    >
-                      <BookOpen className="h-4 w-4 text-forest-700" /> Mark story active
+                    <button type="button" disabled={busy} onClick={() => void handleHostAction('start')} className="btn-watch w-full !justify-start !text-xs">
+                      Start active play
                     </button>
                   )}
                   {!isClosed && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleHostAction('complete')}
-                      className="w-full py-2 px-3 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm text-left flex items-center gap-2"
-                    >
-                      <CheckCircle2 className="h-4 w-4 text-copper-400" /> Complete with finale
+                    <button type="button" disabled={busy} onClick={() => void handleHostAction('complete')} className="btn-amber w-full !justify-start !text-xs">
+                      <CheckCircle2 className="h-4 w-4" /> Finish with finale
                     </button>
                   )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleHostAction('clone')}
-                    className="w-full py-2 px-3 rounded border border-ivory-400 bg-white hover:border-forest-700 text-sm text-left flex items-center gap-2"
-                  >
-                    <Copy className="h-4 w-4 text-forest-700" /> Clone for fresh cast
+                  <button type="button" disabled={busy} onClick={() => void handleHostAction('clone')} className="btn-watch w-full !justify-start !text-xs">
+                    <Copy className="h-4 w-4 text-gold-400" /> Clone for a fresh cast
                   </button>
                   {story.status !== 'archived' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleHostAction('archive')}
-                      className="w-full py-2 px-3 rounded border border-ivory-400 bg-white hover:border-forest-700 text-sm text-left flex items-center gap-2"
-                    >
-                      <Archive className="h-4 w-4 text-ink-600" /> Archive story
+                    <button type="button" disabled={busy} onClick={() => void handleHostAction('archive')} className="btn-watch w-full !justify-start !text-xs">
+                      <Archive className="h-4 w-4 text-steel-400" /> Archive chronicle
                     </button>
                   )}
                   {!confirmRestart ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setConfirmRestart(true)}
-                      className="w-full py-2 px-3 rounded border border-red-200 bg-red-50/70 hover:bg-red-50 text-red-900 text-sm text-left flex items-center gap-2"
-                    >
+                    <button type="button" disabled={busy} onClick={() => setConfirmRestart(true)} className="btn-watch w-full !justify-start !text-xs !border-red-500/35 !text-red-200">
                       <RotateCcw className="h-4 w-4" /> Restart story…
                     </button>
                   ) : (
-                    <div className="p-3 rounded border border-red-300 bg-red-50 space-y-2 text-xs text-red-900">
-                      <p>Reset transcript to the opening scene while preserving setup and cast?</p>
+                    <div className="p-3.5 border border-red-500/40 bg-red-950/40 space-y-2.5 text-xs text-red-100">
+                      <p>Clear chapters back to the opening scene while keeping the world and cast?</p>
                       <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleHostAction('restart')}
-                          className="flex-1 py-1.5 rounded bg-red-800 text-white font-medium"
-                        >
-                          Confirm restart
+                        <button type="button" disabled={busy} onClick={() => void handleHostAction('restart')} className="flex-1 min-h-[40px] bg-red-700 hover:bg-red-600 text-white font-medium">
+                          Restart
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRestart(false)}
-                          className="flex-1 py-1.5 rounded border border-red-300 bg-white"
-                        >
+                        <button type="button" onClick={() => setConfirmRestart(false)} className="flex-1 min-h-[40px] border border-red-400/40">
                           Cancel
                         </button>
                       </div>
@@ -474,24 +381,17 @@ export default function StoryDetails() {
                 </div>
 
                 {story.isPrivate && (
-                  <div className="pt-3 border-t border-ivory-300 space-y-2">
+                  <div className="pt-3 border-t border-night-600 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium uppercase tracking-wider text-ink-500">Invites</span>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleHostAction('invite')}
-                        className="text-xs text-copper-700 font-medium hover:underline"
-                      >
-                        + New code
+                      <span className="text-xs uppercase tracking-wider text-steel-400">Invite codes</span>
+                      <button type="button" disabled={busy} onClick={() => void handleHostAction('invite')} className="text-xs text-gold-400 hover:text-gold-300 min-h-[36px]">
+                        + Generate
                       </button>
                     </div>
                     {invites.map((inv) => (
-                      <div key={inv.id} className="text-xs bg-white border border-ivory-300 rounded px-2.5 py-1.5 flex items-center justify-between gap-2">
-                        <code className="font-mono text-forest-900">{inv.code}</code>
-                        <span className="text-ink-500">
-                          {inv.uses}/{inv.maxUses}
-                        </span>
+                      <div key={inv.id} className="text-xs bg-night-950 border border-night-600 px-3 py-2 flex items-center justify-between">
+                        <code className="text-gold-300 tracking-wider">{inv.code}</code>
+                        <span className="text-steel-400">{inv.uses}/{inv.maxUses}</span>
                       </div>
                     ))}
                   </div>

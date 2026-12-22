@@ -33,17 +33,13 @@ export default function Profile() {
   if (!user) {
     return (
       <Layout>
-        <div className="max-w-md mx-auto px-4 py-20 text-center space-y-4">
-          <h1 className="font-editorial text-3xl text-forest-900">Author Desk</h1>
-          <p className="text-sm text-ink-600">
-            Choose a local demo account or create a guest author to track your stories and preferences.
+        <div className="max-w-md mx-auto px-4 py-24 text-center space-y-5">
+          <h1 className="font-display text-3xl text-parchment-50">Your desk</h1>
+          <p className="font-prose text-lg text-steel-300">
+            Pick a demo player to see your characters and saved chronicles.
           </p>
-          <button
-            type="button"
-            onClick={openAuthModal}
-            className="px-5 py-2.5 rounded bg-forest-900 text-ivory-50 text-sm font-medium"
-          >
-            Sign in
+          <button type="button" onClick={() => openAuthModal()} className="btn-amber">
+            Choose a player
           </button>
         </div>
       </Layout>
@@ -60,107 +56,73 @@ export default function Profile() {
 
   return (
     <Layout>
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-8">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-ivory-300 pb-5">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-12 space-y-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-night-600/80">
           <div className="flex items-center gap-4">
-            <FallbackImage alt={user.displayName} seed={user.handle} className="w-14 h-14 rounded-full" />
+            <FallbackImage alt={user.displayName} seed={user.handle} className="w-16 h-16 rounded-full" />
             <div>
-              <h1 className="font-editorial text-3xl font-semibold text-forest-900">{user.displayName}</h1>
-              <p className="text-xs text-ink-500">
-                @{user.handle} {user.isDemo ? '· Local demo identity' : '· Local guest author'}
+              <h1 className="font-display text-3xl text-parchment-50">{user.displayName}</h1>
+              <p className="text-xs text-steel-400 mt-0.5">
+                {user.isDemo ? 'Local demo player' : 'Local guest player'} ·{' '}
+                <span className="text-gold-400">{user.karmaBalance} karma pts</span>
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={openAuthModal}
-            className="px-3.5 py-2 rounded border border-ivory-400 bg-ivory-50 hover:border-forest-700 text-xs font-medium text-ink-800"
-          >
-            Switch identity
+          <button type="button" onClick={() => openAuthModal()} className="btn-watch !text-xs">
+            Switch player
           </button>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <form onSubmit={(e) => void handleSave(e)} className="bg-ivory-50 border border-ivory-300 rounded-md p-5 space-y-4">
-            <h2 className="font-editorial text-xl font-semibold text-forest-900">Preferences</h2>
+          <form onSubmit={(e) => void handleSave(e)} className="panel-watch p-6 space-y-4">
+            <h2 className="font-display text-lg text-parchment-50">Settings</h2>
             <div>
-              <label htmlFor="prof-name" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
-                Display Name
-              </label>
-              <input
-                id="prof-name"
-                type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
-              />
+              <label htmlFor="prof-name" className="block text-xs uppercase tracking-wider text-steel-400 mb-1">Display name</label>
+              <input id="prof-name" type="text" value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="w-full min-h-[44px] px-3 bg-night-950 border border-night-600 text-sm text-parchment-100 focus:border-gold-500" />
             </div>
             <div>
-              <label htmlFor="prof-bio" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
-                Author Note
-              </label>
-              <textarea
-                id="prof-bio"
-                rows={3}
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
-              />
+              <label htmlFor="prof-bio" className="block text-xs uppercase tracking-wider text-steel-400 mb-1">Short note</label>
+              <textarea id="prof-bio" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} className="w-full px-3 py-2 bg-night-950 border border-night-600 text-sm text-parchment-100 focus:border-gold-500" />
             </div>
-            <label className="flex items-center gap-2.5 text-sm text-ink-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={user.showImages}
-                onChange={(e) => void updatePreferences({ showImages: e.target.checked })}
-                className="accent-forest-900"
-              />
-              Show illustrated covers
+            <label className="flex items-center gap-3 min-h-[40px] text-sm text-parchment-200 cursor-pointer">
+              <input type="checkbox" checked={user.showImages} onChange={(e) => void updatePreferences({ showImages: e.target.checked })} className="accent-gold-500 h-4 w-4" />
+              Show artwork
             </label>
-            <label className="flex items-center gap-2.5 text-sm text-ink-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={user.enableAudioNarration}
-                onChange={(e) => void updatePreferences({ enableAudioNarration: e.target.checked })}
-                className="accent-forest-900"
-              />
-              Enable read-aloud preference
+            <label className="flex items-center gap-3 min-h-[40px] text-sm text-parchment-200 cursor-pointer">
+              <input type="checkbox" checked={user.enableAudioNarration} onChange={(e) => void updatePreferences({ enableAudioNarration: e.target.checked })} className="accent-gold-500 h-4 w-4" />
+              Read aloud preference
             </label>
-            <button
-              type="submit"
-              className="w-full py-2 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium"
-            >
-              {saved ? 'Saved' : 'Save profile'}
+            <button type="submit" className="btn-amber w-full">
+              {saved ? 'Saved' : 'Save changes'}
             </button>
           </form>
 
           <div className="lg:col-span-2 space-y-6">
             <section className="space-y-3">
-              <h2 className="font-editorial text-xl font-semibold text-forest-900">Your Stories</h2>
+              <h2 className="font-display text-lg text-parchment-50">Your chronicles</h2>
               {stories.length === 0 ? (
-                <p className="text-sm text-ink-500 bg-ivory-50 border border-ivory-300 rounded-md p-6">
-                  You have not joined or hosted a story yet.
-                </p>
+                <p className="panel-watch p-6 text-sm text-steel-400">You have not joined or hosted a story yet.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {stories.map((story) => (
-                    <StoryCard key={story.id} story={story} showCover={user.showImages} />
+                    <StoryCard key={story.id} story={story} compact showCover={user.showImages} />
                   ))}
                 </div>
               )}
             </section>
 
             <section className="space-y-3">
-              <h2 className="font-editorial text-xl font-semibold text-forest-900">Your Characters</h2>
+              <h2 className="font-display text-lg text-parchment-50">Your characters</h2>
               {characters.length === 0 ? (
-                <p className="text-sm text-ink-500">No characters created yet.</p>
+                <p className="text-sm text-steel-400">No characters yet.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {characters.map((c) => (
-                    <div key={c.id} className="p-3 rounded border border-ivory-300 bg-ivory-50 flex items-center gap-3">
+                    <div key={c.id} className="panel-watch p-3.5 flex items-center gap-3">
                       <FallbackImage src={c.portraitUrl} alt={c.name} seed={c.portraitSeed} className="w-10 h-10 rounded-full" />
                       <div className="min-w-0">
-                        <p className="font-medium text-sm text-ink-900 truncate">{c.name}</p>
-                        <p className="text-xs text-copper-700">{c.ancestry} {c.roleClass}</p>
+                        <p className="font-display text-sm text-parchment-100 truncate">{c.name}</p>
+                        <p className="text-xs text-gold-400/90">{c.ancestry} {c.roleClass}</p>
                       </div>
                     </div>
                   ))}

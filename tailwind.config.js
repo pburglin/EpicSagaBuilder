@@ -4,40 +4,45 @@ export default {
   theme: {
     extend: {
       colors: {
-        forest: {
-          950: '#0d1b17',
-          900: '#142822',
-          800: '#1c362e',
-          700: '#26473d',
-          600: '#345c50',
-          100: '#e2eae6',
+        night: {
+          950: '#080d17',
+          900: '#0c1320',
+          850: '#0f1828',
+          800: '#131d2f',
+          700: '#1b2840',
+          600: '#243147',
+          500: '#31425d',
         },
-        ivory: {
-          50: '#fdfbf7',
-          100: '#faf6ee',
-          200: '#f3ede0',
-          300: '#e8decb',
-          400: '#d8cbb2',
+        parchment: {
+          50: '#f8f3e8',
+          100: '#f0e9da',
+          200: '#dfd5c0',
+          300: '#c7baa0',
         },
-        copper: {
-          700: '#7f4421',
-          600: '#9c562c',
-          500: '#b46a3c',
-          400: '#c98254',
-          100: '#f4e5d8',
+        steel: {
+          300: '#aebad0',
+          400: '#8b9ab2',
+          500: '#6c7c96',
+          600: '#4e5d75',
         },
-        ink: {
-          950: '#14110e',
-          900: '#1e1a16',
-          700: '#4a4138',
-          600: '#615549',
-          500: '#786b5e',
-          400: '#998c7e',
+        gold: {
+          300: '#ebd08f',
+          400: '#e0b865',
+          500: '#d4a957',
+          600: '#b58b3c',
+          700: '#8d6928',
+        },
+        amberlit: {
+          400: '#f0ad58',
+          500: '#d9923b',
+          600: '#b8762d',
+          700: '#8f591f',
         },
       },
       fontFamily: {
-        serif: ['"Iowan Old Style"', '"Palatino Linotype"', 'Palatino', '"Book Antiqua"', 'Georgia', 'serif'],
-        sans: ['ui-sans-serif', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'Helvetica', 'Arial', 'sans-serif'],
+        display: ['"Cinzel"', 'Georgia', 'serif'],
+        sans: ['"DM Sans"', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+        prose: ['"EB Garamond"', 'Georgia', 'serif'],
       },
       maxWidth: {
         reading: '65ch',

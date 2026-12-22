@@ -1,18 +1,28 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, BookOpen, Feather, Users } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, ArrowRight, Users } from 'lucide-react';
 import { Layout } from '../components/Layout';
-import { HeroLandscape } from '../components/HeroLandscape';
 import { StoryCard } from '../components/StoryCard';
-import { StoryCover } from '../components/StoryCover';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
+import { getStoryArtUrl, getStoryHook } from '../lib/artwork';
 import type { Story } from '../types';
+
+const MOTES = [
+  { left: '62%', bottom: '18%', dur: '11s', delay: '0s' },
+  { left: '66%', bottom: '24%', dur: '13s', delay: '2.4s' },
+  { left: '70%', bottom: '14%', dur: '10s', delay: '4.1s' },
+  { left: '44%', bottom: '42%', dur: '14s', delay: '1.2s' },
+  { left: '52%', bottom: '36%', dur: '12s', delay: '5.5s' },
+  { left: '78%', bottom: '28%', dur: '15s', delay: '3.2s' },
+];
 
 export default function Home() {
   const { user, openAuthModal } = useAuth();
+  const navigate = useNavigate();
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
+  const [slideIndex, setSlideIndex] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -20,7 +30,16 @@ export default function Home() {
     api
       .listStories({ filter: 'all' })
       .then((res) => {
-        if (active) setStories(res.stories);
+        if (!active) return;
+        // Put Saltmere first by default (or returning player's active joined game first)
+        const sorted = [...res.stories].sort((a, b) => {
+          if (a.isJoined !== b.isJoined) return a.isJoined ? -1 : 1;
+          if (a.id === 'story-saltmere') return -1;
+          if (b.id === 'story-saltmere') return 1;
+          return 0;
+        });
+        setStories(sorted);
+        setSlideIndex(0);
       })
       .catch(() => {
         if (active) setStories([]);
@@ -33,173 +52,222 @@ export default function Home() {
     };
   }, [user]);
 
-  const resumableStory =
-    stories.find((s) => s.isJoined && (s.status === 'active' || s.status === 'open')) ||
-    stories.find((s) => s.status === 'active') ||
-    stories[0] ||
-    null;
+  const heroStory = stories[slideIndex % Math.max(1, stories.length)] || null;
+  const shelfStories = stories.filter((s) => s.id !== heroStory?.id).slice(0, 4);
 
-  const shelf = stories.filter((s) => s.id !== resumableStory?.id).slice(0, 3);
+  const prevSlide = () => {
+    if (stories.length <= 1) return;
+    setSlideIndex((i) => (i - 1 + stories.length) % stories.length);
+  };
+
+  const nextSlide = () => {
+    if (stories.length <= 1) return;
+    setSlideIndex((i) => (i + 1) % stories.length);
+  };
+
+  const handlePlayNow = () => {
+    if (!heroStory) {
+      navigate('/stories/new');
+      return;
+    }
+    const routeAfter = () => {
+      if (heroStory.isJoined || heroStory.status === 'completed' || heroStory.status === 'archived') {
+        navigate(`/stories/${heroStory.id}/session`);
+      } else if (heroStory.characterCount < heroStory.maxPlayers) {
+        navigate(`/stories/${heroStory.id}/create-character`);
+      } else {
+        navigate(`/stories/${heroStory.id}/session`);
+      }
+    };
+    if (!user) {
+      openAuthModal(() => {
+        navigate(`/stories/${heroStory.id}`);
+      });
+      return;
+    }
+    routeAfter();
+  };
 
   return (
     <Layout>
-      {/* Atmospheric Illustrated Hero */}
-      <section className="relative bg-forest-900 text-ivory-50 overflow-hidden border-b border-forest-700/60">
-        <div className="absolute inset-0 opacity-95">
-          <HeroLandscape className="w-full h-full object-cover" />
+      {/* Full-bleed cinematic lobby stage */}
+      <section
+        aria-label="Featured adventure"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft') prevSlide();
+          if (e.key === 'ArrowRight') nextSlide();
+        }}
+        className="relative w-full min-h-[500px] sm:min-h-[540px] lg:min-h-[570px] flex items-end overflow-hidden bg-night-950"
+      >
+        {heroStory && (
+          <img
+            key={heroStory.id}
+            src={getStoryArtUrl(heroStory)}
+            alt={heroStory.title}
+            className="absolute inset-0 w-full h-full object-cover transition-opacity duration-500"
+            style={{
+              objectPosition: heroStory.id === 'story-saltmere' ? '72% 28%' : 'center center',
+            }}
+          />
+        )}
+
+        {/* Painterly directional fade: dark on left for typography, near black at bottom into shelf */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-night-950 via-night-950/75 to-night-950/15"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-night-950 via-night-950/25 to-night-950/35"
+        />
+
+        {/* Subtle drifting lantern motes */}
+        <div aria-hidden="true" className="hidden sm:block absolute inset-0 overflow-hidden pointer-events-none">
+          {MOTES.map((m, idx) => (
+            <span
+              key={idx}
+              className="lantern-mote"
+              style={
+                {
+                  left: m.left,
+                  bottom: m.bottom,
+                  '--dur': m.dur,
+                  '--delay': m.delay,
+                } as React.CSSProperties
+              }
+            />
+          ))}
         </div>
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-12 pb-16 sm:pt-16 sm:pb-24">
-          <div className="max-w-2xl">
-            <p className="text-xs uppercase tracking-[0.22em] text-copper-400 font-medium mb-3">
-              Collaborative Fantasy Novel
-            </p>
-            <h1 className="font-editorial text-4xl sm:text-5xl font-semibold leading-[1.1] tracking-tight text-ivory-50">
-              Write your character’s intention. Let the world answer back.
-            </h1>
-            <p className="mt-4 text-base sm:text-lg text-ivory-200 leading-relaxed max-w-xl">
-              Friends gather around a shared living book. Every choice leaves a mark, the narrator
-              keeps continuity and tension alive, and finished sagas become readable editions.
-            </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
-              {resumableStory ? (
-                <Link
-                  to={resumableStory.isJoined ? `/stories/${resumableStory.id}/session` : `/stories/${resumableStory.id}`}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-copper-500 hover:bg-copper-600 text-ivory-50 text-sm font-medium transition-colors"
-                >
-                  <BookOpen className="h-4 w-4" />
-                  {resumableStory.isJoined ? 'Resume last scene' : 'Open featured adventure'}
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              ) : (
-                <Link
-                  to="/stories/new"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-copper-500 hover:bg-copper-600 text-ivory-50 text-sm font-medium transition-colors"
-                >
-                  <Feather className="h-4 w-4" />
-                  Start a story
-                </Link>
-              )}
-              {!user ? (
-                <button
-                  type="button"
-                  onClick={openAuthModal}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-ivory-200/40 bg-forest-950/45 hover:bg-forest-900/70 text-ivory-100 text-sm transition-colors"
-                >
-                  Try a demo author
-                </button>
-              ) : (
-                <Link
-                  to="/stories/new"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-ivory-200/40 bg-forest-950/45 hover:bg-forest-900/70 text-ivory-100 text-sm transition-colors"
-                >
-                  <Feather className="h-4 w-4 text-copper-400" />
-                  Start a new book
-                </Link>
-              )}
+
+        <div className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-24 pb-10 sm:pb-12">
+          {loading ? (
+            <div className="max-w-xl space-y-4 animate-pulse">
+              <div className="h-3 w-40 bg-night-700" />
+              <div className="h-12 w-3/4 bg-night-700" />
+              <div className="h-5 w-full bg-night-800" />
             </div>
-          </div>
+          ) : heroStory ? (
+            <div className="max-w-2xl space-y-5">
+              <div className="flex items-center gap-3 text-gold-400">
+                <span className="h-px w-8 bg-gold-500/80" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-[0.26em] font-medium">
+                  {heroStory.isJoined ? 'Continue your watch' : 'Featured adventure'}
+                </span>
+              </div>
+
+              <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] font-semibold tracking-[0.03em] leading-[1.08] text-parchment-50 drop-shadow-[0_4px_24px_rgba(0,0,0,0.65)]">
+                {heroStory.title}
+              </h1>
+
+              <p className="font-prose text-lg sm:text-xl leading-relaxed text-parchment-100/92 max-w-xl">
+                {getStoryHook(heroStory)}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button type="button" onClick={handlePlayNow} className="btn-amber">
+                  {heroStory.isJoined ? 'Resume story' : 'Play now'}
+                </button>
+                <Link to={`/stories/${heroStory.id}`} className="btn-watch">
+                  Details
+                </Link>
+                <span className="inline-flex items-center gap-1.5 text-xs text-steel-300 pl-2">
+                  <Users className="h-3.5 w-3.5 text-gold-400" />
+                  {heroStory.status === 'completed'
+                    ? 'Finished book'
+                    : `${heroStory.characterCount} of ${heroStory.maxPlayers} players`}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-xl space-y-4">
+              <h1 className="font-display text-4xl text-parchment-50">The Night Watch awaits</h1>
+              <p className="font-prose text-lg text-steel-300">Open a fresh chronicle to begin.</p>
+              <Link to="/stories/new" className="btn-amber">Start a chronicle</Link>
+            </div>
+          )}
+
+          {/* Keyboard-accessible slide controls */}
+          {stories.length > 1 && (
+            <div className="mt-8 sm:mt-0 sm:absolute sm:right-6 lg:right-8 sm:bottom-12 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={prevSlide}
+                aria-label="Previous featured story"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center border border-gold-500/35 bg-night-950/65 hover:border-gold-400 text-parchment-100 transition-colors"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <div className="flex items-center gap-2 px-1" role="tablist" aria-label="Featured story slides">
+                {stories.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === slideIndex}
+                    aria-label={`Show ${s.title}`}
+                    onClick={() => setSlideIndex(idx)}
+                    className={`w-2.5 h-2.5 rotate-45 transition-all ${
+                      idx === slideIndex
+                        ? 'bg-gold-400 scale-110'
+                        : 'bg-night-700 border border-gold-500/40 hover:bg-gold-500/40'
+                    }`}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={nextSlide}
+                aria-label="Next featured story"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center border border-gold-500/35 bg-night-950/65 hover:border-gold-400 text-parchment-100 transition-colors"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12 space-y-12">
-        {/* Resumable Featured Adventure */}
-        {loading ? (
-          <div className="h-48 rounded-md bg-ivory-200 border border-ivory-300 animate-pulse" aria-label="Loading stories" />
-        ) : resumableStory ? (
-          <section aria-labelledby="featured-heading">
-            <div className="flex items-baseline justify-between gap-4 mb-4">
-              <h2 id="featured-heading" className="font-editorial text-2xl font-semibold text-forest-900">
-                {resumableStory.isJoined ? 'Continue your chronicle' : 'Open on the reading desk'}
+      {/* Integrated adventure shelf — visible above the fold at 1440×900 */}
+      <section aria-labelledby="shelf-heading" className="relative z-10 bg-night-950 border-t border-night-700/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-5">
+          <div className="flex items-baseline justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="w-2 h-2 rotate-45 bg-gold-500" aria-hidden="true" />
+              <h2 id="shelf-heading" className="font-display text-lg sm:text-xl tracking-[0.08em] text-parchment-100">
+                Other open worlds
               </h2>
-              <Link to="/stories" className="text-sm text-copper-700 hover:text-forest-900 font-medium inline-flex items-center gap-1">
-                Browse full shelf <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-12 bg-ivory-50 border border-ivory-300 rounded-md overflow-hidden">
-              <div className="md:col-span-5">
-                <StoryCover
-                  title={resumableStory.title}
-                  theme={resumableStory.theme}
-                  variant={resumableStory.coverVariant}
-                  className="w-full h-52 md:h-full min-h-[210px]"
-                />
-              </div>
-              <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-copper-700 font-medium mb-2">
-                    <span>{resumableStory.tone}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 text-ink-500">
-                      <Users className="h-3.5 w-3.5" />
-                      {resumableStory.characterCount}/{resumableStory.maxPlayers} seated
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="text-ink-500">Round {resumableStory.round}</span>
-                  </div>
-                  <h3 className="font-editorial text-2xl sm:text-3xl font-semibold text-ink-900 mb-2">
-                    {resumableStory.title}
-                  </h3>
-                  <p className="text-sm text-ink-700 leading-relaxed mb-3">
-                    {resumableStory.mainQuest}
-                  </p>
-                  <p className="font-editorial italic text-sm text-ink-500 border-l-2 border-copper-400 pl-3 line-clamp-2">
-                    “{resumableStory.lastSnippet}…”
-                  </p>
-                </div>
-                <div className="mt-6 flex flex-wrap items-center gap-3">
-                  <Link
-                    to={resumableStory.isJoined ? `/stories/${resumableStory.id}/session` : `/stories/${resumableStory.id}`}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium transition-colors"
-                  >
-                    {resumableStory.isJoined ? 'Jump to last scene' : 'Inspect story'}
-                    <ArrowRight className="h-4 w-4 text-copper-400" />
-                  </Link>
-                  {!resumableStory.isJoined && resumableStory.characterCount < resumableStory.maxPlayers && resumableStory.status !== 'completed' && (
-                    <Link
-                      to={`/stories/${resumableStory.id}/create-character`}
-                      className="text-sm text-forest-800 hover:text-copper-700 font-medium underline underline-offset-4"
-                    >
-                      Take an open seat
-                    </Link>
-                  )}
-                </div>
-              </div>
-            </div>
-          </section>
-        ) : null}
-
-        {/* Small Discoverable Shelf */}
-        <section aria-labelledby="shelf-heading">
-          <div className="flex items-baseline justify-between gap-4 mb-4">
-            <h2 id="shelf-heading" className="font-editorial text-2xl font-semibold text-forest-900">
-              On the shelf
-            </h2>
-            <Link to="/stories" className="text-sm text-copper-700 hover:text-forest-900 font-medium">
-              All adventures
+            <Link
+              to="/stories"
+              className="inline-flex items-center gap-1.5 text-xs tracking-wider uppercase text-gold-400 hover:text-gold-300 min-h-[44px]"
+            >
+              Browse all <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
+
           {loading ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {[0, 1, 2].map((i) => (
-                <div key={i} className="h-72 rounded-md bg-ivory-200 border border-ivory-300 animate-pulse" />
+                <div key={i} className="aspect-[16/9] bg-night-900 border border-night-700 animate-pulse" />
               ))}
             </div>
-          ) : shelf.length === 0 ? (
-            <div className="bg-ivory-50 border border-ivory-300 rounded-md p-8 text-center">
-              <p className="font-editorial text-lg text-ink-700">The shelf is quiet for now.</p>
-              <Link to="/stories/new" className="inline-block mt-3 text-sm font-medium text-copper-700 underline underline-offset-4">
-                Write the opening chapter of a new story
+          ) : shelfStories.length === 0 ? (
+            <p className="text-sm text-steel-400">
+              No other public chronicles are open right now.{' '}
+              <Link to="/stories/new" className="text-gold-400 underline underline-offset-4">
+                Start one yourself
               </Link>
-            </div>
+              .
+            </p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {shelf.map((story) => (
-                <StoryCard key={story.id} story={story} />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {shelfStories.slice(0, 3).map((story) => (
+                <StoryCard key={story.id} story={story} compact showCover={user ? user.showImages : true} />
               ))}
             </div>
           )}
-        </section>
-      </div>
+        </div>
+      </section>
     </Layout>
   );
 }

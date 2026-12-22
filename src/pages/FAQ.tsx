@@ -2,28 +2,28 @@ import { Layout } from '../components/Layout';
 
 const SECTIONS = [
   {
-    q: 'What is Eventfy?',
-    a: 'Eventfy is a collaborative fantasy novel. Players own their characters’ intentions while an attentive narrator owns continuity, consequences, and a fresh hook for whoever writes next.',
+    q: 'How does play work?',
+    a: 'You write what your character tries to do. The narrator describes what happens next and leaves a fresh problem open for the table. You do not need to wait for everyone else to be online.',
   },
   {
-    q: 'How do turns and asynchronous play work?',
-    a: 'Friends do not need to sit in the same room at the same minute. Whenever you visit your story, you can write your character’s next action immediately. Each submission uses a durable ID so a page reload, double-click, or retry after a busy response (HTTP 429) produces only one consequence.',
+    q: 'What if a move fails to send?',
+    a: 'Your draft stays saved on your device and in the chapter view until it goes through. Hit Retry after reloading and it will only be recorded once.',
   },
   {
-    q: 'How do private stories and invitations work?',
-    a: 'Private stories are blocked by the local server—even on direct links—unless you are the host, a seated author, or enter a valid invitation code.',
+    q: 'How do private stories work?',
+    a: 'Only the host, seated players, and guests with an invite code can open a private chronicle, even if someone shares the direct link.',
   },
   {
-    q: 'How do completion votes and host controls work?',
-    a: 'Seated participants can vote to conclude a story when its quest reaches a natural ending. For this review build, the host holds final control to trigger the generated Finale (making the book read-only), clone the setup for a fresh cast, archive the book, or confirm a restart that preserves the original cast.',
+    q: 'How do karma votes work?',
+    a: 'You can upvote or downvote another player’s move. Each new vote costs one point from your karma balance, flipping between up and down keeps that same cost, and removing your vote refunds it. You cannot vote on your own moves.',
   },
   {
-    q: 'Can I keep a finished story as a book?',
-    a: 'Yes. Inside the reading view, use Export to download a formatted PDF containing either the whole transcript (actions and narration) or narration only.',
+    q: 'How does a story end?',
+    a: 'Seated players can vote when they think the quest is done. The host makes the final call to write the ending and lock the book. You can also clone the setup for a new cast, archive it, or restart from chapter one with the same cast.',
   },
   {
-    q: 'How does the offline narrator work?',
-    a: 'By default, Eventfy runs a context-aware offline literary narrator on the loopback server so every journey works without API keys or external credentials. An optional server-only Mistral Small integration can be configured via environment variables without ever exposing secrets to the browser.',
+    q: 'Can I keep a copy of a finished book?',
+    a: 'Yes. Open the Export menu inside any chapter to download a PDF with either the full transcript or narration only.',
   },
 ];
 
@@ -31,20 +31,18 @@ export default function FAQ() {
   return (
     <Layout>
       <div className="max-w-reading mx-auto px-4 sm:px-6 py-12 space-y-8">
-        <header className="space-y-2 border-b border-ivory-300 pb-5">
-          <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-forest-900">
-            Help &amp; Frequently Asked Questions
-          </h1>
-          <p className="text-sm text-ink-600">
-            Everything you need to start a chronicle, seat your cast, and export a finished book.
+        <header className="space-y-2 border-b border-night-600/80 pb-5">
+          <h1 className="font-display text-3xl sm:text-4xl text-parchment-50">Player Guide</h1>
+          <p className="font-prose text-lg text-steel-300">
+            How tables, turns, privacy, and finished books work.
           </p>
         </header>
 
-        <div className="space-y-5">
+        <div className="space-y-4">
           {SECTIONS.map((item) => (
-            <section key={item.q} className="bg-ivory-50 border border-ivory-300 rounded-md p-5 space-y-2">
-              <h2 className="font-editorial text-xl font-semibold text-forest-900">{item.q}</h2>
-              <p className="text-sm leading-relaxed text-ink-700">{item.a}</p>
+            <section key={item.q} className="panel-watch p-6 space-y-2">
+              <h2 className="font-display text-lg text-gold-400">{item.q}</h2>
+              <p className="font-prose text-base leading-relaxed text-parchment-200">{item.a}</p>
             </section>
           ))}
         </div>

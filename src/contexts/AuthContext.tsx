@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '../types';
 import { api } from '../lib/api';
@@ -8,7 +8,7 @@ interface AuthContextValue {
   demoAccounts: User[];
   loading: boolean;
   authModalOpen: boolean;
-  openAuthModal: () => void;
+  openAuthModal: (afterAuth?: (user: User) => void) => void;
   closeAuthModal: () => void;
   signInDemo: (handle: string) => Promise<User>;
   signInGuest: (displayName: string) => Promise<User>;
@@ -24,6 +24,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [demoAccounts, setDemoAccounts] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const afterAuthRef = useRef<((user: User) => void) | null>(null);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -41,19 +42,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshUser();
   }, [refreshUser]);
 
-  const signInDemo = useCallback(async (handle: string) => {
-    const u = await api.signInDemo(handle);
+  const finishAuth = useCallback((u: User) => {
     setUser(u);
     setAuthModalOpen(false);
-    return u;
+    const cb = afterAuthRef.current;
+    afterAuthRef.current = null;
+    if (cb) cb(u);
   }, []);
 
-  const signInGuest = useCallback(async (displayName: string) => {
-    const u = await api.signInGuest(displayName);
-    setUser(u);
-    setAuthModalOpen(false);
-    return u;
-  }, []);
+  const signInDemo = useCallback(
+    async (handle: string) => {
+      const u = await api.signInDemo(handle);
+      finishAuth(u);
+      return u;
+    },
+    [finishAuth]
+  );
+
+  const signInGuest = useCallback(
+    async (displayName: string) => {
+      const u = await api.signInGuest(displayName);
+      finishAuth(u);
+      return u;
+    },
+    [finishAuth]
+  );
 
   const signOut = useCallback(async () => {
     await api.signOut();
@@ -69,6 +82,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const openAuthModal = useCallback((afterAuth?: (u: User) => void) => {
+    afterAuthRef.current = afterAuth || null;
+    setAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    afterAuthRef.current = null;
+    setAuthModalOpen(false);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -76,8 +99,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         demoAccounts,
         loading,
         authModalOpen,
-        openAuthModal: () => setAuthModalOpen(true),
-        closeAuthModal: () => setAuthModalOpen(false),
+        openAuthModal,
+        closeAuthModal,
         signInDemo,
         signInGuest,
         signOut,

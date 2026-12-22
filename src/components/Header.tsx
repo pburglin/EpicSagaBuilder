@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Menu, X, User as UserIcon, LogOut, Feather } from 'lucide-react';
+import { Menu, X, LogOut, User as UserIcon } from 'lucide-react';
 import { EventfyMark } from './EventfyMark';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -10,59 +10,58 @@ export function Header() {
   const location = useLocation();
 
   const links = [
-    { to: '/stories', label: 'Shelf' },
-    { to: '/stories/new', label: 'New Story' },
+    { to: '/stories', label: 'Adventures' },
+    { to: '/stories/new', label: 'New Chronicle' },
     { to: '/leaderboard', label: 'Rankings' },
-    { to: '/faq', label: 'Help' },
+    { to: '/faq', label: 'Guide' },
   ];
 
   const isActive = (to: string) =>
     to === '/stories' ? location.pathname === '/stories' : location.pathname.startsWith(to);
 
   return (
-    <header className="sticky top-0 z-40 bg-forest-900 text-ivory-100 border-b border-forest-700/70">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-        <Link to="/" className="flex items-center gap-2.5 text-ivory-50 hover:text-copper-400 transition-colors shrink-0">
-          <EventfyMark className="h-7 w-7 text-ivory-50" />
-          <span className="font-editorial text-xl tracking-wide font-semibold">Eventfy</span>
+    <header className="sticky top-0 z-40 bg-night-950/88 backdrop-blur-md border-b border-night-600/60">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <Link
+          to="/"
+          className="flex items-center gap-2.5 text-parchment-50 hover:text-gold-300 transition-colors shrink-0 min-h-[44px]"
+        >
+          <EventfyMark className="h-8 w-8" />
+          <span className="font-display text-lg tracking-[0.18em] font-semibold">EVENTFY</span>
         </Link>
 
-        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1">
+        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
           {links.map((link) => (
             <Link
               key={link.to}
               to={link.to}
-              className={`px-3 py-1.5 rounded text-sm transition-colors ${
-                isActive(link.to)
-                  ? 'bg-forest-800 text-copper-400 font-medium'
-                  : 'text-ivory-200 hover:text-ivory-50 hover:bg-forest-800/70'
-              }`}
+              data-active={isActive(link.to) ? 'true' : 'false'}
+              className="nav-link-watch"
             >
               {link.label}
             </Link>
           ))}
         </nav>
 
-        <div className="hidden md:flex items-center gap-2.5 shrink-0">
+        <div className="hidden md:flex items-center gap-3 shrink-0">
           {user ? (
             <>
               <Link
                 to="/profile"
-                className="flex items-center gap-2 px-3 py-1.5 rounded border border-forest-700 bg-forest-800/70 hover:bg-forest-800 text-sm text-ivory-100 transition-colors"
+                className="inline-flex items-center gap-2 min-h-[44px] px-3 text-sm text-parchment-100 hover:text-gold-300 transition-colors"
               >
-                <UserIcon className="h-3.5 w-3.5 text-copper-400" />
+                <UserIcon className="h-4 w-4 text-gold-500" />
                 <span className="max-w-[140px] truncate">{user.displayName}</span>
                 {user.isDemo && (
-                  <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-copper-600/30 text-copper-100">
+                  <span className="text-[11px] tracking-wider text-gold-400/90 border-l border-night-500 pl-2">
                     Demo
                   </span>
                 )}
               </Link>
               <button
                 type="button"
-                onClick={openAuthModal}
-                className="text-xs text-ivory-300 hover:text-copper-400 px-2 py-1 transition-colors"
-                title="Switch local identity"
+                onClick={() => openAuthModal()}
+                className="min-h-[44px] px-2.5 text-xs tracking-wider uppercase text-steel-400 hover:text-gold-300 transition-colors"
               >
                 Switch
               </button>
@@ -70,7 +69,7 @@ export function Header() {
                 type="button"
                 onClick={() => void signOut()}
                 aria-label="Sign out"
-                className="p-1.5 rounded text-ivory-300 hover:text-ivory-50 hover:bg-forest-800 transition-colors"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-steel-400 hover:text-parchment-100 transition-colors"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -78,10 +77,9 @@ export function Header() {
           ) : (
             <button
               type="button"
-              onClick={openAuthModal}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-copper-500 hover:bg-copper-600 text-ivory-50 text-sm font-medium transition-colors"
+              onClick={() => openAuthModal()}
+              className="btn-watch !min-h-[38px] !py-1.5 !px-4 !text-xs tracking-wider uppercase"
             >
-              <Feather className="h-3.5 w-3.5" />
               Sign in
             </button>
           )}
@@ -89,7 +87,7 @@ export function Header() {
 
         <button
           type="button"
-          className="md:hidden p-2 rounded text-ivory-100 hover:bg-forest-800"
+          className="md:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-parchment-100 hover:text-gold-400"
           aria-expanded={menuOpen}
           aria-label="Toggle navigation menu"
           onClick={() => setMenuOpen((v) => !v)}
@@ -99,42 +97,42 @@ export function Header() {
       </div>
 
       {menuOpen && (
-        <div className="md:hidden border-t border-forest-700 bg-forest-900 px-4 py-3 space-y-2">
+        <div className="md:hidden border-t border-night-600/80 bg-night-950 px-4 py-4 space-y-2">
           {links.map((link) => (
             <Link
               key={link.to}
               to={link.to}
               onClick={() => setMenuOpen(false)}
-              className={`block px-3 py-2 rounded text-sm ${
+              className={`flex items-center min-h-[44px] px-3 text-sm tracking-wide border-l-2 transition-colors ${
                 isActive(link.to)
-                  ? 'bg-forest-800 text-copper-400 font-medium'
-                  : 'text-ivory-100 hover:bg-forest-800'
+                  ? 'border-gold-500 text-parchment-50 bg-night-850'
+                  : 'border-transparent text-steel-300 hover:text-parchment-100'
               }`}
             >
               {link.label}
             </Link>
           ))}
-          <div className="pt-2 border-t border-forest-700 flex flex-col gap-2">
+          <div className="pt-3 border-t border-night-700 space-y-2">
             {user ? (
               <>
                 <Link
                   to="/profile"
                   onClick={() => setMenuOpen(false)}
-                  className="px-3 py-2 rounded bg-forest-800 text-sm text-ivory-100 flex items-center justify-between"
+                  className="flex items-center justify-between min-h-[44px] px-3 text-sm text-parchment-100 bg-night-850 border border-night-600"
                 >
                   <span>{user.displayName}</span>
-                  {user.isDemo && <span className="text-[10px] uppercase tracking-wider text-copper-400">Demo</span>}
+                  {user.isDemo && <span className="text-xs text-gold-400">Demo</span>}
                 </Link>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
                       openAuthModal();
                     }}
-                    className="flex-1 py-2 rounded border border-forest-600 text-xs text-ivory-100"
+                    className="btn-watch !text-xs"
                   >
-                    Switch identity
+                    Switch player
                   </button>
                   <button
                     type="button"
@@ -142,7 +140,7 @@ export function Header() {
                       setMenuOpen(false);
                       void signOut();
                     }}
-                    className="flex-1 py-2 rounded border border-forest-600 text-xs text-ivory-200"
+                    className="btn-watch !text-xs !border-night-600"
                   >
                     Sign out
                   </button>
@@ -155,9 +153,9 @@ export function Header() {
                   setMenuOpen(false);
                   openAuthModal();
                 }}
-                className="w-full py-2 rounded bg-copper-500 text-ivory-50 text-sm font-medium"
+                className="btn-amber w-full"
               >
-                Sign in with demo account
+                Choose a player
               </button>
             )}
           </div>

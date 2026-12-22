@@ -15,6 +15,9 @@
     "preview": "node server/index.mjs"
   },
   "dependencies": {
+    "@fontsource/cinzel": "^5.3.1",
+    "@fontsource/dm-sans": "^5.3.1",
+    "@fontsource/eb-garamond": "^5.3.1",
     "@react-pdf/renderer": "^4.9.2",
     "lucide-react": "^1.95.0",
     "react": "^19.3.1",

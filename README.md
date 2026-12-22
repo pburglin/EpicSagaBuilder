@@ -5,7 +5,7 @@ Complete rewrite of Eventfy on branch `rewrite/eventfy-v2`, preserving the core 
 ## Architecture
 
 - **Frontend**: React 19, strict TypeScript, Vite 8, Tailwind CSS, React Router 7, `@react-pdf/renderer`, Lucide icons.
-- **Visual Direction**: Engraved open-book Eventfy mark, deep ink green navigation (`#142822`), warm ivory pages (`#faf6ee`), copper accents (`#b46a3c`), editorial serif typography, centered `65ch` reading measure, original layered SVG hero landscape with tiny traveler, distinct SVG illustrated cover art per story, and deterministic hash-to-solid-colour fallbacks under every image and portrait.
+- **The Night Watch** uses a compass crest, moonlit painted landscapes and amber controls. Cinzel titles, DM Sans controls and EB Garamond narration load locally. See ART-DIRECTION.md and .agents/SOURCES.md for the design brief and skill revisions.
 - **Local Loopback Server (`server/`)**: Node HTTP server strictly bound to `127.0.0.1` (refuses non-loopback `HOST`).
   - Atomic JSON file persistence in ignored `data/eventfy-store.json` (`DATA_DIR` configurable).
   - Scoped Server-Sent Events (`/api/stories/:id/events`) cleaned up on navigation.
@@ -13,7 +13,7 @@ Complete rewrite of Eventfy on branch `rewrite/eventfy-v2`, preserving the core 
 - **Narrator Engine (`server/narrator.mjs`)**:
   - Context-aware **offline literary narrator** enabled by default (no credentials required).
   - Optional server-only **Mistral Small** integration (`MISTRAL_API_KEY`, timeout + single retry on transient 5xx/timeout; **does not** retry `429` immediately, honoring `Retry-After` cooldown and falling back directly to the offline narrator).
-  - `IMAGE_SERVICE_ENABLED` is currently a **health-endpoint flag only** (strictly `false` by default; no external image generation provider is implemented in this local build). All story covers use local procedural SVG illustrations and portraits use hashed solid-color monogram fallbacks.
+  - `IMAGE_SERVICE_ENABLED` is currently a **health-endpoint flag only** (strictly `false` by default; no external image generation provider is implemented in this local build). All story covers use local WebP illustrations selected by world or theme and portraits use hashed solid-color monogram fallbacks.
   - Zero secrets in client assets.
 
 ## Launch

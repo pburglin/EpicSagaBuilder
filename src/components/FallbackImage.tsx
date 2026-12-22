@@ -9,8 +9,6 @@ interface FallbackImageProps {
   label?: string;
 }
 
-// Always hashes URL/seed to a solid background color beneath every image (including portraits)
-// so broken or missing images gracefully display a rich, readable monogram block.
 export function FallbackImage({ src, alt, seed, className = 'w-10 h-10 rounded-full', label }: FallbackImageProps) {
   const [failed, setFailed] = useState(false);
   const bg = hashToColor(src || seed || alt);
@@ -26,7 +24,7 @@ export function FallbackImage({ src, alt, seed, className = 'w-10 h-10 rounded-f
       <div
         role="img"
         aria-label={alt}
-        className={`flex items-center justify-center font-editorial font-semibold text-ivory-50 select-none shrink-0 ${className}`}
+        className={`flex items-center justify-center font-display font-semibold text-parchment-50 border border-gold-500/40 select-none shrink-0 ${className}`}
         style={{ backgroundColor: bg }}
       >
         <span className="text-xs tracking-wider">{initials}</span>
@@ -35,7 +33,10 @@ export function FallbackImage({ src, alt, seed, className = 'w-10 h-10 rounded-f
   }
 
   return (
-    <div className={`relative overflow-hidden shrink-0 ${className}`} style={{ backgroundColor: bg }}>
+    <div
+      className={`relative overflow-hidden border border-gold-500/35 shrink-0 ${className}`}
+      style={{ backgroundColor: bg }}
+    >
       <img
         src={src}
         alt={alt}

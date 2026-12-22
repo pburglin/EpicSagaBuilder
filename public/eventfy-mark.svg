@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="6" fill="#142822"/>
-  <path d="M7 9.5C9.5 8.5 13 8.8 16 10.8C19 8.8 22.5 8.5 25 9.5V22.5C22.5 21.5 19 21.8 16 23.8C13 21.8 9.5 21.5 7 22.5V9.5Z" stroke="#faf6ee" stroke-width="1.5" stroke-linejoin="round"/>
-  <path d="M16 10.8V23.8" stroke="#c98254" stroke-width="1.4" stroke-linecap="round"/>
-  <path d="M10 13.5H13.5M10 16.5H13.5M18.5 13.5H22M18.5 16.5H22" stroke="#c98254" stroke-width="1.1" stroke-linecap="round" opacity="0.9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <rect width="36" height="36" rx="4" fill="#080d17"/>
+  <circle cx="18" cy="18" r="13.5" stroke="#d4a957" stroke-width="1" opacity="0.55"/>
+  <circle cx="18" cy="18" r="10.2" stroke="#d4a957" stroke-width="0.6" stroke-dasharray="2 2.5" opacity="0.45"/>
+  <path d="M18 3.5L20.6 15.4L32.5 18L20.6 20.6L18 32.5L15.4 20.6L3.5 18L15.4 15.4L18 3.5Z" fill="#d4a957"/>
+  <path d="M18 8.5L19.5 16.5L27.5 18L19.5 19.5L18 27.5L16.5 19.5L8.5 18L16.5 16.5L18 8.5Z" fill="#080d17" opacity="0.35"/>
+  <circle cx="18" cy="18" r="2.2" fill="#f8f3e8"/>
 </svg>

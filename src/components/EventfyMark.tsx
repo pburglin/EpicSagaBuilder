@@ -1,31 +1,13 @@
+// Antique gold etched compass-star crest
 export function EventfyMark({ className = 'h-7 w-7' }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 36 36"
-      fill="none"
-      aria-hidden="true"
-      className={className}
-    >
-      <path
-        d="M5 10.2C8.8 8.8 13.7 9.2 18 12C22.3 9.2 27.2 8.8 31 10.2V26.2C27.2 24.8 22.3 25.2 18 28C13.7 25.2 8.8 24.8 5 26.2V10.2Z"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M18 12V28"
-        stroke="#c98254"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-      <path
-        d="M9.5 15H14.5M9.5 18.5H14.5M9.5 22H13.5M21.5 15H26.5M21.5 18.5H26.5M21.5 22H25.5"
-        stroke="#c98254"
-        strokeWidth="1.15"
-        strokeLinecap="round"
-        opacity="0.9"
-      />
-      <circle cx="18" cy="7.2" r="1.4" fill="#c98254" />
+    <svg viewBox="0 0 40 40" fill="none" aria-hidden="true" className={className}>
+      <circle cx="20" cy="20" r="16.5" stroke="#d4a957" strokeWidth="1" opacity="0.55" />
+      <circle cx="20" cy="20" r="12.5" stroke="#d4a957" strokeWidth="0.7" strokeDasharray="2 3" opacity="0.45" />
+      <path d="M20 2.5L22.9 17.1L37.5 20L22.9 22.9L20 37.5L17.1 22.9L2.5 20L17.1 17.1L20 2.5Z" stroke="#e0b865" strokeWidth="1.2" fill="#d4a957" fillOpacity="0.22" />
+      <path d="M20 8L21.8 18.2L32 20L21.8 21.8L20 32L18.2 21.8L8 20L18.2 18.2L20 8Z" fill="#d4a957" />
+      <path d="M10.5 10.5L16.5 16.5M29.5 10.5L23.5 16.5M29.5 29.5L23.5 23.5M10.5 29.5L16.5 23.5" stroke="#d4a957" strokeWidth="0.9" opacity="0.7" />
+      <circle cx="20" cy="20" r="2.2" fill="#f8f3e8" />
     </svg>
   );
 }

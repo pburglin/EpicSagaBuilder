@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronUp, Feather, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
 import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../lib/api';
@@ -9,33 +9,33 @@ const INSPIRATIONS = [
   {
     title: 'The Bell-Foundry Covenant',
     premise:
-      'Every bronze bell cast in the valley rings one note lower than the forge master intended. Now the cathedral bell has fallen silent, and three rival guilds suspect sabotage beneath the foundry floor.',
+      'Every bronze bell cast in the valley rings one note lower than intended. Now the cathedral bell is silent, and three guilds blame each other.',
     mainQuest:
-      'Uncover who tampered with the master mold and ring the solstice chime before the frost market collapses.',
+      'Find who cracked the master mold and ring the solstice chime before dawn.',
     openingScene:
-      'Coal smoke hangs sweet and bitter between the brick arches. A hairline crack runs like pale lightning across the cooled bronze lip of the great bell.',
+      'Coal smoke hangs between the brick arches. A pale hairline crack splits the rim of the cooling bell.',
     tone: 'Civic Mystery',
     theme: 'river',
   },
   {
     title: 'Letters from the Glass Cairn',
     premise:
-      'Along the salt road north, travelers leave sealed promises inside hollow sea-glass cairns. This winter the cairns opened from the inside, spilling replies dated twenty years ahead.',
+      'Travelers leave sealed promises inside hollow sea-glass cairns along the north road. This winter they cracked open with replies dated twenty years ahead.',
     mainQuest:
-      'Follow the three earliest postmarks to the abandoned watch-post and decide which warnings deserve to be delivered.',
+      'Follow the three earliest postmarks to the abandoned watch-post before the thaw.',
     openingScene:
-      'Sea-wind worries the dry grass along the cliff edge. At your boot lies a folded slip of oiled linen, sealed with beeswax the color of bruised plum.',
+      'Salt wind bends the cliff grass. At your boot lies a folded slip of oiled linen sealed in dark plum wax.',
     tone: 'Wistful Fantasy',
     theme: 'highland',
   },
   {
     title: 'The Cedar Lantern Theatre',
     premise:
-      'A wandering shadow-puppet troupe performs once a year in the orchard town. On opening night, their oldest leather puppet refused to fall silent after the curtain dropped.',
+      'A wandering shadow-puppet troupe performs once a year in the orchard town. On opening night, their oldest leather puppet spoke after the curtain fell.',
     mainQuest:
-      'Piece together the forgotten ballad hiding behind the curtain before the town magistrate bans the troupe at dawn.',
+      'Uncover the banned ballad hidden backstage before the magistrate closes the tent.',
     openingScene:
-      'Backstage smells of pine resin and lamp oil. The calico screen still glows amber behind you, casting a tall crooked silhouette nobody remembers cutting.',
+      'Pine resin warms the backstage air. The calico screen still glows amber, casting a shadow nobody remembers cutting.',
     tone: 'Folklore Intrigue',
     theme: 'forest',
   },
@@ -54,7 +54,7 @@ export default function CreateStory() {
   const [storyMechanics, setStoryMechanics] = useState('');
   const [tone, setTone] = useState('Atmospheric Fantasy');
   const [theme, setTheme] = useState('maritime');
-  const [imageStyle, setImageStyle] = useState('engraved watercolor ink');
+  const [imageStyle, setImageStyle] = useState('painterly dark fantasy');
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [isPrivate, setIsPrivate] = useState(false);
 
@@ -96,7 +96,7 @@ export default function CreateStory() {
       });
       navigate(`/stories/${res.story.id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create story');
+      setError(err instanceof Error ? err.message : 'Could not create chronicle.');
     } finally {
       setBusy(false);
     }
@@ -104,35 +104,29 @@ export default function CreateStory() {
 
   return (
     <Layout>
-      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10">
-        <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10 sm:py-12 space-y-6">
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-night-600/80">
           <div>
-            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-forest-900">
-              Start a new story
-            </h1>
-            <p className="text-sm text-ink-600 mt-1">
-              Begin with title, premise, and quest. Tuck table mechanics and privacy under details.
+            <h1 className="font-display text-3xl sm:text-4xl text-parchment-50">New chronicle</h1>
+            <p className="font-prose text-lg text-steel-300 mt-1">
+              Set the title, premise, and quest. Keep extra rules tucked below.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={applyInspiration}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-copper-500/40 bg-copper-100/70 hover:bg-copper-100 text-copper-700 text-xs font-medium transition-colors"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Offer inspiration
+          <button type="button" onClick={applyInspiration} className="btn-watch !text-xs">
+            <Sparkles className="h-3.5 w-3.5 text-gold-400" />
+            Suggest an idea
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="bg-ivory-50 border border-ivory-300 rounded-md p-6 sm:p-8 space-y-5">
+        <form onSubmit={(e) => void handleSubmit(e)} className="panel-watch p-6 sm:p-8 space-y-5">
           {error && (
-            <div role="alert" className="text-sm text-red-900 bg-red-50 border border-red-200 rounded px-3.5 py-2.5">
+            <div role="alert" className="text-sm text-red-200 bg-red-950/60 border border-red-500/40 px-3.5 py-2.5">
               {error}
             </div>
           )}
 
           <div>
-            <label htmlFor="story-title" className="block text-sm font-medium text-ink-800 mb-1.5">
+            <label htmlFor="story-title" className="block text-xs uppercase tracking-wider text-steel-300 mb-1.5">
               Title
             </label>
             <input
@@ -144,167 +138,119 @@ export default function CreateStory() {
               required
               minLength={3}
               maxLength={120}
-              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900 font-editorial text-base"
+              className="w-full min-h-[44px] px-3.5 bg-night-950 border border-night-600 font-display text-base text-parchment-100 placeholder:text-steel-500 focus:border-gold-500"
             />
           </div>
 
           <div>
-            <label htmlFor="story-premise" className="block text-sm font-medium text-ink-800 mb-1.5">
+            <label htmlFor="story-premise" className="block text-xs uppercase tracking-wider text-steel-300 mb-1.5">
               Premise
             </label>
             <textarea
               id="story-premise"
               value={premise}
               onChange={(e) => setPremise(e.target.value)}
-              placeholder="Set the world and what just shifted..."
+              placeholder="What changed in this world tonight?"
               required
               minLength={10}
               rows={3}
-              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900 leading-relaxed"
+              className="w-full px-3.5 py-2.5 bg-night-950 border border-night-600 font-prose text-base text-parchment-100 placeholder:text-steel-500 focus:border-gold-500"
             />
           </div>
 
           <div>
-            <label htmlFor="story-quest" className="block text-sm font-medium text-ink-800 mb-1.5">
-              Main Quest
+            <label htmlFor="story-quest" className="block text-xs uppercase tracking-wider text-steel-300 mb-1.5">
+              Quest
             </label>
             <textarea
               id="story-quest"
               value={mainQuest}
               onChange={(e) => setMainQuest(e.target.value)}
-              placeholder="What brings the authors together toward a shared ending?"
+              placeholder="What brings the players together?"
               required
               minLength={6}
               rows={2}
-              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900 leading-relaxed"
+              className="w-full px-3.5 py-2.5 bg-night-950 border border-night-600 font-prose text-base text-parchment-100 placeholder:text-steel-500 focus:border-gold-500"
             />
           </div>
 
-          <div className="border-t border-ivory-200 pt-4">
+          <div className="border-t border-night-600/80 pt-4">
             <button
               type="button"
               onClick={() => setShowDetails((v) => !v)}
               aria-expanded={showDetails}
-              className="w-full flex items-center justify-between text-sm font-medium text-forest-900 hover:text-copper-700 py-1"
+              className="w-full min-h-[44px] flex items-center justify-between text-sm text-gold-400 hover:text-gold-300"
             >
-              <span>World &amp; table details (opening scene, mechanics, style, capacity, privacy)</span>
+              <span>World details, capacity &amp; privacy</span>
               {showDetails ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
 
             {showDetails && (
               <div className="mt-4 space-y-4">
                 <div>
-                  <label htmlFor="story-opening" className="block text-sm font-medium text-ink-800 mb-1.5">
-                    Opening Scene (optional)
+                  <label htmlFor="story-opening" className="block text-xs uppercase tracking-wider text-steel-300 mb-1.5">
+                    Opening scene
                   </label>
                   <textarea
                     id="story-opening"
                     value={openingScene}
                     onChange={(e) => setOpeningScene(e.target.value)}
-                    placeholder="Where do the characters stand on page one?"
+                    placeholder="Where do the players begin?"
                     rows={3}
-                    className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900"
+                    className="w-full px-3.5 py-2.5 bg-night-950 border border-night-600 font-prose text-base text-parchment-100"
                   />
                 </div>
-
                 <div>
-                  <label htmlFor="story-mechanics" className="block text-sm font-medium text-ink-800 mb-1.5">
-                    Mechanics &amp; Tone Notes (optional)
+                  <label htmlFor="story-mechanics" className="block text-xs uppercase tracking-wider text-steel-300 mb-1.5">
+                    Table rules
                   </label>
                   <textarea
                     id="story-mechanics"
                     value={storyMechanics}
                     onChange={(e) => setStoryMechanics(e.target.value)}
-                    placeholder="Grounded stakes, focus on dialogue, no sudden deaths..."
+                    placeholder="Grounded stakes, keep dialogue open..."
                     rows={2}
-                    className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900"
+                    className="w-full px-3.5 py-2.5 bg-night-950 border border-night-600 text-sm text-parchment-100"
                   />
                 </div>
-
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="story-tone" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
-                      Tone
-                    </label>
-                    <input
-                      id="story-tone"
-                      type="text"
-                      value={tone}
-                      onChange={(e) => setTone(e.target.value)}
-                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
-                    />
+                    <label htmlFor="story-tone" className="block text-xs uppercase tracking-wider text-steel-400 mb-1">Tone</label>
+                    <input id="story-tone" type="text" value={tone} onChange={(e) => setTone(e.target.value)} className="w-full min-h-[44px] px-3 bg-night-950 border border-night-600 text-sm text-parchment-100" />
                   </div>
                   <div>
-                    <label htmlFor="story-theme" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
-                      Cover Theme
-                    </label>
-                    <select
-                      id="story-theme"
-                      value={theme}
-                      onChange={(e) => setTheme(e.target.value)}
-                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
-                    >
-                      <option value="maritime">Maritime Harbor</option>
-                      <option value="highland">Highland Observatory</option>
-                      <option value="forest">Conservatory &amp; Forest</option>
-                      <option value="river">River Bridge</option>
-                      <option value="nocturne">Candlelit Vault</option>
+                    <label htmlFor="story-theme" className="block text-xs uppercase tracking-wider text-steel-400 mb-1">Artwork realm</label>
+                    <select id="story-theme" value={theme} onChange={(e) => setTheme(e.target.value)} className="w-full min-h-[44px] px-3 bg-night-950 border border-night-600 text-sm text-parchment-100">
+                      <option value="maritime">Saltmere Coast</option>
+                      <option value="highland">Sky Observatory</option>
+                      <option value="forest">Glass Herbarium</option>
+                      <option value="river">Broken Bridge</option>
+                      <option value="nocturne">Sunken Vault</option>
                     </select>
                   </div>
                   <div>
-                    <label htmlFor="story-style" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
-                      Visual Style
-                    </label>
-                    <input
-                      id="story-style"
-                      type="text"
-                      value={imageStyle}
-                      onChange={(e) => setImageStyle(e.target.value)}
-                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
-                    />
+                    <label htmlFor="story-style" className="block text-xs uppercase tracking-wider text-steel-400 mb-1">Visual style</label>
+                    <input id="story-style" type="text" value={imageStyle} onChange={(e) => setImageStyle(e.target.value)} className="w-full min-h-[44px] px-3 bg-night-950 border border-night-600 text-sm text-parchment-100" />
                   </div>
                   <div>
-                    <label htmlFor="story-max" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
-                      Author Capacity (2–10)
-                    </label>
-                    <input
-                      id="story-max"
-                      type="number"
-                      min={2}
-                      max={10}
-                      value={maxPlayers}
-                      onChange={(e) => setMaxPlayers(Number(e.target.value))}
-                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
-                    />
+                    <label htmlFor="story-max" className="block text-xs uppercase tracking-wider text-steel-400 mb-1">Players (2–10)</label>
+                    <input id="story-max" type="number" min={2} max={10} value={maxPlayers} onChange={(e) => setMaxPlayers(Number(e.target.value))} className="w-full min-h-[44px] px-3 bg-night-950 border border-night-600 text-sm text-parchment-100" />
                   </div>
                 </div>
-
-                <label className="flex items-start gap-2.5 cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={isPrivate}
-                    onChange={(e) => setIsPrivate(e.target.checked)}
-                    className="mt-0.5 accent-forest-900"
-                  />
-                  <span className="text-sm text-ink-700">
-                    Make this story private (invite code required even on direct links)
-                  </span>
+                <label className="flex items-center gap-3 min-h-[44px] cursor-pointer text-sm text-parchment-200">
+                  <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} className="accent-gold-500 h-4 w-4" />
+                  Require an invite code to read or join
                 </label>
               </div>
             )}
           </div>
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-ink-500">
-              {user ? `Creating as ${user.displayName}` : 'You will be prompted to pick a local demo author.'}
+            <span className="text-xs text-steel-400">
+              {user ? `Hosting as ${user.displayName}` : 'You will pick a demo player next.'}
             </span>
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium disabled:opacity-60 transition-colors"
-            >
-              <Feather className="h-4 w-4 text-copper-400" />
-              {busy ? 'Opening book…' : 'Open story'}
+            <button type="submit" disabled={busy} className="btn-amber">
+              {busy ? 'Opening…' : 'Open chronicle'}
             </button>
           </div>
         </form>
