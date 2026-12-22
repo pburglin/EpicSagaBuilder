@@ -56,11 +56,6 @@ export async function initializeMessageHistory(systemPrompt: string, inStoryId: 
   console.log('recentMessageBuffer: ', recentMessageBuffer);
 }
 
-// Remove the old summarizeMessages function
-async function summarizeMessages(messages: LLMMessage[]): Promise<string> {
-  throw new Error("summarizeMessages is deprecated and should not be called.");
-}
-
 // Simple token estimation (characters / 4 is a common approximation)
 function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);

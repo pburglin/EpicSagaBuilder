@@ -15,7 +15,7 @@ export class LLMFactory {
     //console.log('Using Real LLM Service');
     await initializeMessageHistory(generateSystemPrompt(story), story.id);
     return {
-      generateResponse: async (type: 'action' | 'finale', prompt: string) => {
+      generateResponse: async (_type: 'action' | 'finale', prompt: string) => {
         // Pass the image style from the story object, defaulting if undefined
         return generateNarration(prompt, story.image_style || 'anime style');
       }

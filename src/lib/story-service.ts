@@ -70,11 +70,11 @@ export async function loadStoryWithCharacters(
     characterRaces: data.character_races,
     startingScene: data.starting_scene,
     mainQuest: data.main_quest,
-    cloned_from: data.cloned_from,
+    cloned_from: data.cloned_from ?? undefined,
     is_private: data.is_private || false,
-    storyMechanics: data.story_mechanics,
-    storyContext: data.story_context,
-    image_style: data.image_style, // Add image_style mapping
+    storyMechanics: data.story_mechanics ?? undefined,
+    storyContext: data.story_context ?? undefined,
+    image_style: data.image_style ?? undefined, // Add image_style mapping
     characters
   };
 }
@@ -123,9 +123,9 @@ export async function getFeaturedStories(limit: number = 3): Promise<Story[]> {
     startingScene: story.starting_scene,
     mainQuest: story.main_quest,
     is_private: story.is_private || false,
-    storyMechanics: story.story_mechanics,
-    storyContext: story.story_context,
-    image_style: story.image_style, // Add image_style mapping
+    storyMechanics: story.story_mechanics ?? undefined,
+    storyContext: story.story_context ?? undefined,
+    image_style: story.image_style ?? undefined, // Add image_style mapping
     characters: ((story.characters as DatabaseCharacter[]) || [])
       .filter((char) => char.status === 'active')
       .map((char) => ({
@@ -173,26 +173,27 @@ export async function loadStoryMessages(storyId: string): Promise<Message[]> {
     throw new Error('Failed to load messages');
   }
 
-  return data.map(message => ({
+  return data.map(mapMessage);
+}
+
+type MessageRow = import('../types/supabase').Database['public']['Tables']['story_messages']['Row'];
+
+export function mapMessage(message: MessageRow & { characters?: DatabaseCharacter | DatabaseCharacter[] | null }): Message {
+  const char = Array.isArray(message.characters) ? message.characters[0] : message.characters;
+  return {
     id: message.id,
     content: message.content,
     type: message.type,
     characterId: message.character_id,
     createdAt: message.created_at,
     storyId: message.story_id,
-    character: message.characters && message.characters.length > 0 ? {
-      id: message.characters[0].id,
-      name: message.characters[0].name,
-      class: message.characters[0].class,
-      race: message.characters[0].race,
-      description: message.characters[0].description,
-      imageUrl: message.characters[0].image_url || '',
-      userId: message.characters[0].user_id,
-      storyId: message.characters[0].story_id,
-      karmaPoints: message.characters[0].karma_points,
-      status: message.characters[0].status
+    character: char ? {
+      id: char.id, name: char.name, class: char.class, race: char.race,
+      description: char.description, imageUrl: char.image_url || '',
+      userId: char.user_id, storyId: char.story_id,
+      karmaPoints: char.karma_points, status: char.status
     } : undefined
-  }));
+  };
 }
 
 export async function completeStory(storyId: string): Promise<void> {
@@ -288,26 +289,7 @@ export async function sendCharacterMessage(
 
   console.log('Character message sent:', data.id);
   
-  return {
-    id: data.id,
-    content: data.content,
-    type: data.type,
-    characterId: data.character_id,
-    createdAt: data.created_at,
-    storyId: data.story_id,
-    character: data.character_id && data.characters && data.characters.length > 0 ? {
-      id: data.characters[0].id,
-      name: data.characters[0].name,
-      class: data.characters[0].class,
-      race: data.characters[0].race,
-      description: data.characters[0].description,
-      imageUrl: data.characters[0].image_url || '',
-      userId: data.characters[0].user_id,
-      storyId: data.characters[0].story_id,
-      karmaPoints: data.characters[0].karma_points,
-      status: data.characters[0].status
-    } : undefined
-  };
+  return mapMessage(data);
 }
 
 export async function sendNarratorMessage(
@@ -332,7 +314,7 @@ export async function sendNarratorMessage(
 
   console.log('Narrator message sent:', data.id);
   
-  return data;
+  return mapMessage(data);
 }
 
 // Round management functions
@@ -365,6 +347,7 @@ export async function updateStoryContext(storyId: string, context: string): Prom
     .from('stories')
     .update({ story_context: context })
     .eq('id', storyId);
+  if (error) throw error;
 }
 
 export async function recordPlayerAction(roundId: string, characterId: string): Promise<void> {

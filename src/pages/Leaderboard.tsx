@@ -3,7 +3,7 @@ import { Trophy, Users, Scroll } from 'lucide-react';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import { supabase } from '../lib/supabase';
-import type { Story, Character } from '../types';
+import type { Character } from '../types';
 
 interface UserStats {
   id: string;
@@ -14,7 +14,11 @@ interface UserStats {
   characters: Character[];
 }
 
-interface StoryStats extends Story {
+interface StoryStats {
+  id: string;
+  title: string;
+  image_url: string | null;
+  characters: Character[];
   totalKarma: number;
 }
 
@@ -45,11 +49,12 @@ export default function Leaderboard() {
           const storiesWithKarma = stories.map(story => ({
             ...story,
             totalKarma: story.characters.reduce(
-              (sum, char) => sum + (char.karmaPoints || 0), 
+              (sum, char) => sum + (char.karma_points || 0),
               0
             ),
             characters: story.characters.map(char => ({
               ...char,
+              karmaPoints: char.karma_points,
               imageUrl: char.image_url || import.meta.env.VITE_DEFAULT_CHARACTER_IMAGE,
               userId: char.user_id,
               storyId: char.story_id
@@ -79,12 +84,13 @@ export default function Leaderboard() {
             username: user.username,
             avatarUrl: user.avatar_url || import.meta.env.VITE_DEFAULT_CHARACTER_IMAGE,
             totalKarma: user.characters.reduce(
-              (sum, char) => sum + (char.karmaPoints || 0),
+              (sum, char) => sum + (char.karma_points || 0),
               0
             ),
             storiesCount: new Set(user.characters.map(char => char.story_id)).size,
             characters: user.characters.map(char => ({
               ...char,
+              karmaPoints: char.karma_points,
               imageUrl: char.image_url || import.meta.env.VITE_DEFAULT_CHARACTER_IMAGE,
               userId: char.user_id,
               storyId: char.story_id
@@ -139,7 +145,7 @@ export default function Leaderboard() {
                       #{index + 1}
                     </span>
                     <img
-                      src={story.image_url}
+                      src={story.image_url ?? undefined}
                       alt={story.title}
                       className="w-16 h-16 rounded-lg object-cover"
                     />

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Send, Timer, LogOut, CheckCircle, Swords, Target, ArrowRight, Heart, Users, Search, Moon, ChevronUp, ChevronDown } from 'lucide-react';
+import { Send, Timer, Swords, Target, ArrowRight, Heart, Users, Search, Moon, ChevronUp, ChevronDown } from 'lucide-react';
 import { Character } from '../types';
 import { getEstimatedProgress } from '../lib/llm-store';
 
@@ -17,15 +17,13 @@ export default function StoryConsole({
   story,
   onSendMessage,
   character,
-  onLeaveStory,
-  onCompleteStory,
   isEnabled,
   hasError = false
 }: StoryConsoleProps) {
   const [message, setMessage] = useState('');
   const [timer, setTimer] = useState(0);
   const [progressStartTime, setProgressStartTime] = useState<number | null>(null);
-  const [timerInterval, setTimerInterval] = useState<NodeJS.Timeout | null>(null);
+  const [timerInterval, setTimerInterval] = useState<ReturnType<typeof setInterval> | null>(null);
   const [progress, setProgress] = useState(0);
   const [quickActionsVisible, setQuickActionsVisible] = useState(window.innerWidth > 768);
   const toggleQuickActions = () => setQuickActionsVisible(!quickActionsVisible);
@@ -90,19 +88,6 @@ export default function StoryConsole({
     if (!isEnabled) return;
     onSendMessage(action);
     setMessage('');
-  }
-
-  function handleLeaveStory() {
-    if (window.confirm('Are you sure you want to leave this story?')) {
-      onSendMessage('leaves the party');
-      onLeaveStory();
-    }
-  }
-
-  function handleCompleteStory() {
-    if (window.confirm('Are you sure you want to mark this story as completed?')) {
-      onCompleteStory();
-    }
   }
 
   return (

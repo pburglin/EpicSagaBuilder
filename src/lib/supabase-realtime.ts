@@ -1,5 +1,7 @@
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import { mapMessage } from './story-service';
+import type { Database } from '../types/supabase';
 import type { Message } from '../types';
 
 export function subscribeToStoryMessages(
@@ -20,7 +22,7 @@ export function subscribeToStoryMessages(
       },
       (payload) => {
         try {
-          const message = payload.new as Message;
+          const message = mapMessage(payload.new as Database['public']['Tables']['story_messages']['Row']);
           console.log('Received new message:', {
             id: message.id,
             type: message.type,

@@ -90,7 +90,7 @@ export default function AuthModal({ isOpen, onClose }: AuthModalProps) {
 
       setError('');
       setNeedsConfirmation(true);
-    } catch (err) {
+    } catch {
       setError('Failed to resend confirmation email. Please try again.');
     }
   }

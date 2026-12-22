@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
 import StoryCard from '../components/StoryCard';
-import { Story } from '../types';
+import type { Story, Character } from '../types';
 
 export default function Stories() {
   const { user, loading: authLoading } = useAuth();
@@ -92,22 +92,10 @@ export default function Stories() {
       characterRaces: story.character_races,
       startingScene: story.starting_scene,
       mainQuest: story.main_quest,
-      cloned_from: story.cloned_from,
+      cloned_from: story.cloned_from ?? undefined,
       characters: (story.characters || [])
         .filter((char: { status?: string }) => char.status === 'active')
-        .map((char: {
-          id: string;
-          name: string;
-          class: string;
-          race: string;
-          description: string;
-          image_url?: string;
-          user_id: string;
-          story_id: string;
-          karma_points?: number;
-          status?: string;
-          updated_at?: string;
-        }) => ({
+        .map((char) => ({
           ...char,
           imageUrl: char.image_url || '',
           userId: char.user_id,
@@ -139,11 +127,11 @@ export default function Stories() {
         processedStories.sort((a, b) => {
           const aLastUpdate = Math.max(
             new Date(a.createdAt).getTime(),
-            ...a.characters.map((char: { updated_at?: string }) => new Date(char.updated_at || a.createdAt).getTime())
+            ...a.characters.map((char: Character & { updated_at?: string }) => new Date(char.updated_at || a.createdAt).getTime())
           );
           const bLastUpdate = Math.max(
             new Date(b.createdAt).getTime(),
-            ...b.characters.map((char: { updated_at?: string }) => new Date(char.updated_at || b.createdAt).getTime())
+            ...b.characters.map((char: Character & { updated_at?: string }) => new Date(char.updated_at || b.createdAt).getTime())
           );
           return bLastUpdate - aLastUpdate;
         });

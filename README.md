@@ -107,7 +107,7 @@ The database structure is defined in migration files under `supabase/migrations/
 
 ### Prerequisites
 
-1. Node.js 18+ and npm
+1. Node.js 22.13+ (Node 24 LTS recommended) and npm
 2. GPT4All with a LLM model (tested with "Llama 3.2 3B Instruct") or a SaaS LLM like Open AI, DeepSeek, Google AI etc
 3. Supabase account (free tier works fine)
 4. Git (optional, for version control)
@@ -127,7 +127,7 @@ git clone https://github.com/pburglin/EpicSagaBuilder
 cd EpicSagaBuilder
 
 # Install dependencies
-npm install
+npm ci
 
 # Copy environment file
 cp .env.example .env
@@ -243,7 +243,7 @@ For production deployment:
 ## Dependencies
 
 ### Local Development
-- Node.js 18+
+- Node.js 22.13+ (Node 24 LTS recommended)
 - GPT4All with a LLM model (tested with "Llama 3.2 3B Instruct")
 - Supabase (free tier)
 - Modern web browser
@@ -264,3 +264,17 @@ For issues and feature requests, please create an issue in the GitHub repository
 ## License
 
 This project is licensed under the GNU AFFERO GENERAL PUBLIC LICENSE - see the LICENSE file for details.
+## Regression checks
+
+Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` from the project root.
+The functional tests exercise routing, Supabase client requests, realtime payload mapping, mock narration and PDF export. They use fake data.
+
+To exercise the production bundle with simulated browser interactions, install jsdom in an isolated directory. The UI test builds into a temporary folder and uses simulated services.
+
+```sh
+ui_deps=$(mktemp -d)
+npm install --prefix "$ui_deps" --ignore-scripts jsdom@31.3.0
+NODE_PATH="$ui_deps/node_modules" npm run test:ui
+```
+
+For live testing, use a separate Supabase test project and verify authentication, database policies, two simultaneous players, and narration. Keep private API keys out of client-side Vite variables.

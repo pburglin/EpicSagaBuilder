@@ -81,7 +81,7 @@ export default function CreateCharacter() {
         }));
       }
   
-    } catch (err) {
+    } catch {
       setError('Failed to load story');
     } finally {
       setLoading(false);

@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { getProfile } from '../lib/user-service';
 
 interface AuthContextType {
   user: (User & { avatarUrl?: string }) | null;
@@ -25,7 +24,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      console.log('Auth state changed:', { event: _event, session });
       setUser(session?.user ?? null);
     });
 

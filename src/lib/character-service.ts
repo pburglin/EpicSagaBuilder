@@ -1,5 +1,4 @@
 import { supabase } from './supabase';
-import { ensureUserProfile } from './auth';
 import type { Character } from '../types';
 
 export async function createCharacter(data: {
@@ -10,7 +9,6 @@ export async function createCharacter(data: {
   imageUrl?: string;
   userId: string;
   storyId: string;
-  karmaPoints: number;
 }): Promise<Character> {
   // First increment the current_authors count
   const { error: updateError } = await supabase
@@ -112,7 +110,7 @@ export async function getCharacterInStory(characterId: string, storyId: string):
   const { data, error } = await supabase
     .from('characters')
     .select()
-    .eq('character_id', characterId)
+    .eq('id', characterId)
     .eq('story_id', storyId)
     .maybeSingle();
 
