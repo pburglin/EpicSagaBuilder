@@ -23,13 +23,19 @@ export class ApiError extends Error {
   status: number;
   code?: string;
   retryable?: boolean;
+  retryAfterSeconds?: number;
   data?: unknown;
 
-  constructor(message: string, status: number, extra?: { code?: string; retryable?: boolean; data?: unknown }) {
+  constructor(
+    message: string,
+    status: number,
+    extra?: { code?: string; retryable?: boolean; retryAfterSeconds?: number; data?: unknown }
+  ) {
     super(message);
     this.status = status;
     this.code = extra?.code;
     this.retryable = extra?.retryable;
+    this.retryAfterSeconds = extra?.retryAfterSeconds;
     this.data = extra?.data;
   }
 }
@@ -51,9 +57,18 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const retryAfterHeader = res.headers.get('retry-after');
+    const parsedRetry = retryAfterHeader ? Number(retryAfterHeader) : undefined;
+    const retryAfterSeconds =
+      typeof parsedRetry === 'number' && Number.isFinite(parsedRetry) && parsedRetry > 0
+        ? parsedRetry
+        : typeof data?.retryAfterSeconds === 'number'
+        ? data.retryAfterSeconds
+        : undefined;
     throw new ApiError(data?.error || `Request failed (${res.status})`, res.status, {
       code: data?.code,
       retryable: Boolean(data?.retryable) || res.status === 429 || res.status >= 500,
+      retryAfterSeconds,
       data,
     });
   }
@@ -171,9 +186,10 @@ export const api = {
       headers: options?.simulate429 ? { 'X-Simulate-429': 'true' } : undefined,
     }),
 
-  toggleKarma: (messageId: string) =>
-    request<{ message: StoryMessage }>(`/api/messages/${encodeURIComponent(messageId)}/karma`, {
+  toggleKarma: (messageId: string, direction: 'up' | 'down' = 'up') =>
+    request<{ message: StoryMessage; karmaBalance: number }>(`/api/messages/${encodeURIComponent(messageId)}/karma`, {
       method: 'POST',
+      body: JSON.stringify({ direction }),
     }),
 
   voteComplete: (storyId: string) =>

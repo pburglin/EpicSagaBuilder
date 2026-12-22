@@ -6,6 +6,7 @@ export interface User {
   isDemo: boolean;
   showImages: boolean;
   enableAudioNarration: boolean;
+  karmaBalance: number;
   createdAt: string;
 }
 
@@ -79,6 +80,7 @@ export interface StoryMessage {
   status: 'confirmed' | 'pending' | 'failed';
   karmaUserIds: string[];
   karmaCount: number;
+  myKarmaVote?: number;
   karmaGivenByMe: boolean;
   authorHandle: string | null;
   characterRole: string | null;
@@ -106,6 +108,8 @@ export interface PendingActionRecord {
   content: string;
   status: 'pending' | 'rate_limited' | 'failed';
   error?: string;
+  retryAfterSeconds?: number;
+  retryAt?: number;
   createdAt: string;
 }
 

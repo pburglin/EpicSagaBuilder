@@ -10,6 +10,8 @@ import {
   Send,
   RotateCw,
   Award,
+  ThumbsUp,
+  ThumbsDown,
   CheckCircle2,
   Lock,
   Image as ImageIcon,
@@ -40,7 +42,7 @@ const QUICK_INTENTS = [
 
 export default function StorySession() {
   const { id } = useParams<{ id: string }>();
-  const { user, openAuthModal, updatePreferences } = useAuth();
+  const { user, openAuthModal, updatePreferences, refreshUser } = useAuth();
 
   const [story, setStory] = useState<Story | null>(null);
   const [characters, setCharacters] = useState<Character[]>([]);
@@ -57,7 +59,15 @@ export default function StorySession() {
   const [draft, setDraft] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'offline'>('connecting');
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const hasCooldown = pending.some((p) => p.retryAt && p.retryAt > Date.now());
+    if (!hasCooldown) return;
+    const timer = window.setInterval(() => setNowTick(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [pending]);
 
   const loadSession = useCallback(async () => {
     if (!id) return;
@@ -200,12 +210,16 @@ export default function StorySession() {
       setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (err) {
       const is429 = err instanceof ApiError && err.status === 429;
+      const waitSecs = is429 ? err.retryAfterSeconds || 2 : undefined;
       const failedRec: PendingActionRecord = {
         ...activeRec,
         status: is429 ? 'rate_limited' : 'failed',
+        retryAfterSeconds: waitSecs,
+        retryAt: waitSecs ? Date.now() + waitSecs * 1000 : undefined,
         error: err instanceof Error ? err.message : 'Unable to submit action. Retry safely.',
       };
       upsertPendingAction(failedRec);
+      setNowTick(Date.now());
       setPending((prev) => prev.map((p) => (p.clientActionId === failedRec.clientActionId ? failedRec : p)));
     } finally {
       setSubmitting(false);
@@ -233,14 +247,15 @@ export default function StorySession() {
     await sendActionRecord(record);
   };
 
-  const handleKarma = async (msgId: string) => {
+  const handleKarma = async (msgId: string, direction: 'up' | 'down') => {
     if (!user) {
       openAuthModal();
       return;
     }
     try {
-      const res = await api.toggleKarma(msgId);
+      const res = await api.toggleKarma(msgId, direction);
       setMessages((prev) => prev.map((m) => (m.id === msgId ? res.message : m)));
+      void refreshUser();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update karma');
     }
@@ -500,7 +515,14 @@ export default function StorySession() {
                           {msg.content}
                         </div>
                         <div className="flex items-center justify-between text-[11px] text-ink-500">
-                          <span>{msg.isFinale ? 'Concluding narration' : 'Narrator'}</span>
+                          <span className="inline-flex items-center gap-2">
+                            <span>{msg.isFinale ? 'Concluding narration' : 'Narrator'}</span>
+                            {msg.provider === 'offline-narrator' && (
+                              <span className="px-1.5 py-0.5 rounded bg-ivory-200 border border-ivory-300 text-[10px] text-ink-600">
+                                Offline narrator
+                              </span>
+                            )}
+                          </span>
                           {isSpeechSupported() && (
                             <button
                               type="button"
@@ -536,20 +558,37 @@ export default function StorySession() {
                             )}
                           </div>
                           {!isOwnAction && msg.role === 'action' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleKarma(msg.id)}
-                              aria-label={`Give karma to ${msg.characterName}'s action`}
-                              aria-pressed={msg.karmaGivenByMe}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border transition-colors ${
-                                msg.karmaGivenByMe
-                                  ? 'bg-copper-100 border-copper-500 text-copper-700'
-                                  : 'bg-white border-ivory-300 text-ink-600 hover:border-copper-400'
-                              }`}
-                            >
-                              <Award className="h-3 w-3" />
-                              <span>{msg.karmaCount}</span>
-                            </button>
+                            <div className="inline-flex items-center gap-1" title={`Voting costs 1 karma point (balance: ${user?.karmaBalance ?? 10})`}>
+                              <button
+                                type="button"
+                                onClick={() => void handleKarma(msg.id, 'up')}
+                                aria-label={`Upvote ${msg.characterName}'s action (costs 1 karma point)`}
+                                aria-pressed={msg.myKarmaVote === 1}
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] border transition-colors ${
+                                  msg.myKarmaVote === 1
+                                    ? 'bg-forest-100 border-forest-600 text-forest-900'
+                                    : 'bg-white border-ivory-300 text-ink-600 hover:border-forest-600'
+                                }`}
+                              >
+                                <ThumbsUp className="h-3 w-3" />
+                              </button>
+                              <span className="text-[11px] font-medium text-ink-700 min-w-[1.25rem] text-center">
+                                {msg.karmaCount}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleKarma(msg.id, 'down')}
+                                aria-label={`Downvote ${msg.characterName}'s action (costs 1 karma point)`}
+                                aria-pressed={msg.myKarmaVote === -1}
+                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] border transition-colors ${
+                                  msg.myKarmaVote === -1
+                                    ? 'bg-copper-100 border-copper-500 text-copper-700'
+                                    : 'bg-white border-ivory-300 text-ink-600 hover:border-copper-400'
+                                }`}
+                              >
+                                <ThumbsDown className="h-3 w-3" />
+                              </button>
+                            </div>
                           )}
                           {isOwnAction && msg.karmaCount > 0 && (
                             <span className="inline-flex items-center gap-1 text-[11px] text-copper-700">
@@ -590,28 +629,32 @@ export default function StorySession() {
                         </>
                       )}
                     </span>
-                    {item.status !== 'pending' && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={() => void sendActionRecord(item)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-forest-900 text-ivory-50 text-[11px] hover:bg-forest-800"
-                        >
-                          <RotateCw className="h-3 w-3" /> Retry
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (id) removePendingAction(id, item.clientActionId);
-                            setPending((prev) => prev.filter((p) => p.clientActionId !== item.clientActionId));
-                          }}
-                          className="text-[11px] text-ink-600 hover:text-ink-900"
-                        >
-                          Dismiss
-                        </button>
-                      </div>
-                    )}
+                    {item.status !== 'pending' && (() => {
+                      const waitRemaining = item.retryAt ? Math.max(0, Math.ceil((item.retryAt - nowTick) / 1000)) : 0;
+                      return (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={submitting || waitRemaining > 0}
+                            onClick={() => void sendActionRecord(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-forest-900 text-ivory-50 text-[11px] hover:bg-forest-800 disabled:opacity-50"
+                          >
+                            <RotateCw className="h-3 w-3" />
+                            {waitRemaining > 0 ? `Retry in ${waitRemaining}s` : 'Retry'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (id) removePendingAction(id, item.clientActionId);
+                              setPending((prev) => prev.filter((p) => p.clientActionId !== item.clientActionId));
+                            }}
+                            className="text-[11px] text-ink-600 hover:text-ink-900"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                   <p className="text-sm font-editorial italic text-ink-700">{item.content}</p>
                   {item.error && <p className="text-xs text-red-800">{item.error}</p>}

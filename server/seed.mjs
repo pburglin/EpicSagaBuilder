@@ -12,6 +12,7 @@ export function createSeedState() {
       isDemo: true,
       showImages: true,
       enableAudioNarration: false,
+      karmaBalance: 10,
       createdAt: hoursAgo(120),
     },
     {
@@ -22,6 +23,7 @@ export function createSeedState() {
       isDemo: true,
       showImages: true,
       enableAudioNarration: false,
+      karmaBalance: 10,
       createdAt: hoursAgo(110),
     },
     {
@@ -32,6 +34,7 @@ export function createSeedState() {
       isDemo: true,
       showImages: true,
       enableAudioNarration: false,
+      karmaBalance: 10,
       createdAt: hoursAgo(96),
     },
     {
@@ -42,6 +45,7 @@ export function createSeedState() {
       isDemo: true,
       showImages: true,
       enableAudioNarration: false,
+      karmaBalance: 10,
       createdAt: hoursAgo(12),
     },
   ];

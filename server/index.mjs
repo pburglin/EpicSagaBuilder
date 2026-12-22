@@ -56,8 +56,29 @@ function sanitizeUser(user) {
     isDemo: Boolean(user.isDemo),
     showImages: Boolean(user.showImages),
     enableAudioNarration: Boolean(user.enableAudioNarration),
+    karmaBalance: typeof user.karmaBalance === 'number' ? user.karmaBalance : 10,
     createdAt: user.createdAt,
   };
+}
+
+function getKarmaVotesMap(msg) {
+  if (msg.karmaVotes && typeof msg.karmaVotes === 'object') {
+    return msg.karmaVotes;
+  }
+  const map = {};
+  if (Array.isArray(msg.karmaUserIds)) {
+    for (const uid of msg.karmaUserIds) map[uid] = 1;
+  }
+  return map;
+}
+
+function sumKarma(msg) {
+  const map = getKarmaVotesMap(msg);
+  let total = 0;
+  for (const val of Object.values(map)) {
+    total += val === -1 ? -1 : 1;
+  }
+  return total;
 }
 
 function parseCookies(header) {
@@ -107,14 +128,30 @@ async function readJsonBody(req) {
   }
 }
 
-export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders = true } = {}) {
+export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders = false } = {}) {
   const store = new Store(dataDir);
   await store.init();
 
   // SSE clients scoped strictly per storyId
   const storyStreams = new Map(); // storyId -> Set<res>
-  // In-flight idempotency promises keyed by `${storyId}:${clientActionId}`
+  // In-flight idempotency promises keyed by `${storyId}:${userId}:${clientActionId}`
   const inflightActions = new Map();
+  // Per-story serialization queue covering actions, complete, restart, archive, start, characters
+  const storyQueues = new Map();
+
+  function runStoryExclusive(storyId, fn) {
+    const prev = storyQueues.get(storyId) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    storyQueues.set(
+      storyId,
+      next.catch(() => {}).finally(() => {
+        if (storyQueues.get(storyId) === next) {
+          storyQueues.delete(storyId);
+        }
+      })
+    );
+    return next;
+  }
 
   function broadcast(storyId, event, payload) {
     const clients = storyStreams.get(storyId);
@@ -201,11 +238,13 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
   function decorateMessage(msg, user) {
     const char = msg.characterId ? store.state.characters.find((c) => c.id === msg.characterId) : null;
     const author = msg.userId ? store.state.users.find((u) => u.id === msg.userId) : null;
-    const karmaUserIds = Array.isArray(msg.karmaUserIds) ? msg.karmaUserIds : [];
+    const votesMap = getKarmaVotesMap(msg);
+    const myVote = user && votesMap[user.id] ? votesMap[user.id] : 0;
     return {
       ...msg,
-      karmaCount: karmaUserIds.length,
-      karmaGivenByMe: Boolean(user && karmaUserIds.includes(user.id)),
+      karmaCount: sumKarma(msg),
+      myKarmaVote: myVote,
+      karmaGivenByMe: myVote === 1,
       authorHandle: author?.handle || null,
       characterRole: char ? `${char.ancestry} ${char.roleClass}` : null,
       characterPortraitUrl: char?.portraitUrl || '',
@@ -317,7 +356,9 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
       if (method === 'POST' && pathname === '/api/auth/demo') {
         const body = await readJsonBody(req);
         const handle = String(body.handle || '').trim().toLowerCase();
-        const target = store.state.users.find((u) => u.handle === handle || u.id === body.userId);
+        const target = store.state.users.find(
+          (u) => u.isDemo === true && (u.handle === handle || u.id === body.userId)
+        );
         if (!target) return sendJson(res, 404, { error: 'Demo account not found' });
         const token = createSessionForUser(target.id);
         await store.persist();
@@ -344,6 +385,7 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           isDemo: false,
           showImages: true,
           enableAudioNarration: false,
+          karmaBalance: 10,
           createdAt: new Date().toISOString(),
         };
         store.state.users.push(newUser);
@@ -376,7 +418,7 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           const userActions = store.state.messages.filter((m) => m.role === 'action' && m.userId === u.id);
           const karma = store.state.messages
             .filter((m) => m.userId === u.id)
-            .reduce((sum, m) => sum + (Array.isArray(m.karmaUserIds) ? m.karmaUserIds.length : 0), 0);
+            .reduce((sum, m) => sum + sumKarma(m), 0);
           const characters = store.state.characters.filter((c) => c.userId === u.id);
           const completedStories = new Set(
             characters
@@ -615,66 +657,69 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           return;
         }
 
-        // POST /api/stories/:id/characters (atomic seat join)
+        // POST /api/stories/:id/characters (atomic seat join serialized per story)
         if (method === 'POST' && sub === 'characters') {
           if (!user) return sendJson(res, 401, { error: 'Please sign in to create a character.' });
-          if (story.status === 'completed' || story.status === 'archived') {
-            return sendJson(res, 409, { error: 'This story is closed to new characters.' });
-          }
-          const cast = store.state.characters.filter((c) => c.storyId === story.id);
-          if (cast.some((c) => c.userId === user.id)) {
-            return sendJson(res, 409, { error: 'You already have a character seated in this story.' });
-          }
-          if (cast.length >= story.maxPlayers) {
-            return sendJson(res, 409, { error: 'All seats in this story are already filled.' });
-          }
           const body = await readJsonBody(req);
-          const name = String(body.name || '').trim();
-          const ancestry = String(body.ancestry || '').trim();
-          const roleClass = String(body.roleClass || '').trim();
-          if (name.length < 2 || !ancestry || !roleClass) {
-            return sendJson(res, 400, { error: 'Character name, ancestry, and class are required.' });
-          }
-          const char = {
-            id: id('char'),
-            storyId: story.id,
-            userId: user.id,
-            name: name.slice(0, 60),
-            ancestry: ancestry.slice(0, 40),
-            roleClass: roleClass.slice(0, 40),
-            portraitUrl: String(body.portraitUrl || '').trim().slice(0, 400),
-            portraitSeed: `${name}-${ancestry}-${roleClass}`.toLowerCase(),
-            abilities: String(body.abilities || '').trim().slice(0, 300),
-            motivation: String(body.motivation || '').trim().slice(0, 400),
-            createdAt: new Date().toISOString(),
-          };
-          store.state.characters.push(char);
-          story.updatedAt = char.createdAt;
-          await store.persist();
-          broadcast(story.id, 'character_joined', { character: char, story: storySummary(story, null) });
-          return sendJson(res, 201, { character: char, story: storySummary(story, user) });
+          const result = await runStoryExclusive(story.id, async () => {
+            if (story.status === 'completed' || story.status === 'archived') {
+              return { status: 409, body: { error: 'This story is closed to new characters.' } };
+            }
+            const cast = store.state.characters.filter((c) => c.storyId === story.id);
+            if (cast.some((c) => c.userId === user.id)) {
+              return { status: 409, body: { error: 'You already have a character seated in this story.' } };
+            }
+            if (cast.length >= story.maxPlayers) {
+              return { status: 409, body: { error: 'All seats in this story are already filled.' } };
+            }
+            const name = String(body.name || '').trim();
+            const ancestry = String(body.ancestry || '').trim();
+            const roleClass = String(body.roleClass || '').trim();
+            if (name.length < 2 || !ancestry || !roleClass) {
+              return { status: 400, body: { error: 'Character name, ancestry, and class are required.' } };
+            }
+            const char = {
+              id: id('char'),
+              storyId: story.id,
+              userId: user.id,
+              name: name.slice(0, 60),
+              ancestry: ancestry.slice(0, 40),
+              roleClass: roleClass.slice(0, 40),
+              portraitUrl: String(body.portraitUrl || '').trim().slice(0, 400),
+              portraitSeed: `${name}-${ancestry}-${roleClass}`.toLowerCase(),
+              abilities: String(body.abilities || '').trim().slice(0, 300),
+              motivation: String(body.motivation || '').trim().slice(0, 400),
+              createdAt: new Date().toISOString(),
+            };
+            store.state.characters.push(char);
+            story.updatedAt = char.createdAt;
+            await store.persist();
+            broadcast(story.id, 'character_joined', { character: char, story: storySummary(story, null) });
+            return { status: 201, body: { character: char, story: storySummary(story, user) } };
+          });
+          return sendJson(res, result.status, result.body);
         }
 
         // POST /api/stories/:id/start (host starts open story)
         if (method === 'POST' && sub === 'start') {
           if (!user) return sendJson(res, 401, { error: 'Sign in required' });
           if (story.createdBy !== user.id) return sendJson(res, 403, { error: 'Only the host can start this story.' });
-          if (story.status === 'completed' || story.status === 'archived') {
-            return sendJson(res, 409, { error: 'Cannot start a completed or archived story.' });
-          }
-          story.status = 'active';
-          story.updatedAt = new Date().toISOString();
-          await store.persist();
-          broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
-          return sendJson(res, 200, { story: storySummary(story, user) });
+          const result = await runStoryExclusive(story.id, async () => {
+            if (story.status === 'completed' || story.status === 'archived') {
+              return { status: 409, body: { error: 'Cannot start a completed or archived story.' } };
+            }
+            story.status = 'active';
+            story.updatedAt = new Date().toISOString();
+            await store.persist();
+            broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
+            return { status: 200, body: { story: storySummary(story, user) } };
+          });
+          return sendJson(res, result.status, result.body);
         }
 
-        // POST /api/stories/:id/actions (durable, idempotent immediate async action + narration)
+        // POST /api/stories/:id/actions (durable, user-scoped, serialized per story, recoverable)
         if (method === 'POST' && sub === 'actions') {
           if (!user) return sendJson(res, 401, { error: 'Sign in required' });
-          if (story.status === 'completed' || story.status === 'archived') {
-            return sendJson(res, 409, { error: 'This story is read-only.' });
-          }
           const body = await readJsonBody(req);
           const clientActionId = String(body.clientActionId || '').trim();
           const content = String(body.content || '').trim();
@@ -690,73 +735,122 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
             return sendJson(res, 403, { error: 'Take a seat with a character before acting in this story.' });
           }
 
-          const idempKey = `${story.id}:${clientActionId}`;
+          // User-scoped idempotency key prevents cross-user collisions/replays
+          const idempKey = `${story.id}:${user.id}:${clientActionId}`;
 
-          // 1. Check already-confirmed action (idempotent replay after reload/double-click/race)
-          const existingAction = store.state.messages.find(
-            (m) => m.storyId === story.id && m.role === 'action' && m.clientActionId === clientActionId
-          );
-          if (existingAction) {
-            const existingNarration = store.state.messages.find(
-              (m) => m.storyId === story.id && m.role === 'narrator' && m.replyToActionId === existingAction.id
-            );
-            return sendJson(res, 200, {
-              idempotent: true,
-              actionMessage: decorateMessage(existingAction, user),
-              narrationMessage: existingNarration ? decorateMessage(existingNarration, user) : null,
-              story: storySummary(story, user),
-            });
-          }
-
-          // 2. If another racing request with same clientActionId is in flight, wait and return its result
+          // 1. Await inflight BEFORE checking existingAction so racing requests wait for full narration
           if (inflightActions.has(idempKey)) {
             const result = await inflightActions.get(idempKey);
             return sendJson(res, result.status, result.body);
           }
 
-          // 3. Optional simulated 429 for reproducible retry testing (loopback only)
-          if (allowTestHeaders && req.headers['x-simulate-429'] === 'true') {
-            store.state.pendingActions[idempKey] = {
-              clientActionId,
-              storyId: story.id,
-              userId: user.id,
-              characterId: myChar.id,
-              content: content.slice(0, 2000),
-              status: 'rate_limited',
-              error: 'Narrator is briefly busy (HTTP 429). Your draft is saved—retry safely.',
-              updatedAt: new Date().toISOString(),
-            };
-            await store.persist();
-            return sendJson(
-              res,
-              429,
-              {
-                error: 'Narrator is briefly busy (HTTP 429). Your draft is saved—retry safely.',
-                clientActionId,
-                retryable: true,
-              },
-              { 'Retry-After': '1' }
+          // 2. Execute strictly serialized per story (prevents racing with complete/restart/other actions)
+          const work = runStoryExclusive(story.id, async () => {
+            if (story.status === 'completed' || story.status === 'archived') {
+              return { status: 409, body: { error: 'This story is read-only.' } };
+            }
+
+            // Check existing user-scoped action (confirmed OR unfinished from a crash/restart)
+            const existingAction = store.state.messages.find(
+              (m) =>
+                m.storyId === story.id &&
+                m.userId === user.id &&
+                m.role === 'action' &&
+                m.clientActionId === clientActionId
             );
-          }
+            if (existingAction) {
+              let existingNarration = store.state.messages.find(
+                (m) => m.storyId === story.id && m.role === 'narrator' && m.replyToActionId === existingAction.id
+              );
+              // Recover unfinished action that was persisted before process restart without its narration
+              if (!existingNarration) {
+                const recentBefore = store.state.messages.filter(
+                  (m) => m.storyId === story.id && m.id !== existingAction.id
+                );
+                const narration = await generateNarration({
+                  story,
+                  character: myChar,
+                  actionText: existingAction.content,
+                  recentMessages: recentBefore,
+                  round: existingAction.round || story.round,
+                });
+                const narrNow = new Date().toISOString();
+                existingNarration = {
+                  id: id('msg'),
+                  storyId: story.id,
+                  userId: null,
+                  characterId: null,
+                  characterName: 'Narrator',
+                  role: 'narrator',
+                  chapter: existingAction.chapter || 1,
+                  round: existingAction.round || story.round,
+                  content: narration.text,
+                  provider: narration.provider,
+                  recovered: true,
+                  replyToActionId: existingAction.id,
+                  clientActionId: null,
+                  status: 'confirmed',
+                  karmaUserIds: [],
+                  karmaVotes: {},
+                  createdAt: narrNow,
+                };
+                store.state.messages.push(existingNarration);
+                existingAction.status = 'confirmed';
+                story.updatedAt = narrNow;
+                delete store.state.pendingActions[idempKey];
+                await store.persist();
+                broadcast(story.id, 'message_created', { message: decorateMessage(existingNarration, null) });
+                broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
+                return {
+                  status: 200,
+                  body: {
+                    idempotent: true,
+                    recovered: true,
+                    actionMessage: decorateMessage(existingAction, user),
+                    narrationMessage: decorateMessage(existingNarration, user),
+                    story: storySummary(story, user),
+                  },
+                };
+              }
+              return {
+                status: 200,
+                body: {
+                  idempotent: true,
+                  actionMessage: decorateMessage(existingAction, user),
+                  narrationMessage: decorateMessage(existingNarration, user),
+                  story: storySummary(story, user),
+                },
+              };
+            }
 
-          // 4. Execute atomically under inflight map
-          const work = (async () => {
+            // 3. Optional simulated 429 for reproducible retry testing (disabled by default)
+            if (allowTestHeaders && req.headers['x-simulate-429'] === 'true') {
+              store.state.pendingActions[idempKey] = {
+                clientActionId,
+                storyId: story.id,
+                userId: user.id,
+                characterId: myChar.id,
+                content: content.slice(0, 2000),
+                status: 'rate_limited',
+                retryAfterSeconds: 2,
+                error: 'Narrator is briefly busy (HTTP 429). Your draft is saved—retry safely.',
+                updatedAt: new Date().toISOString(),
+              };
+              await store.persist();
+              return {
+                status: 429,
+                headers: { 'Retry-After': '2' },
+                body: {
+                  error: 'Narrator is briefly busy (HTTP 429). Your draft is saved—retry safely.',
+                  clientActionId,
+                  retryable: true,
+                  retryAfterSeconds: 2,
+                },
+              };
+            }
+
+            // 4. Persist pending + action BEFORE awaiting model generation
             const now = new Date().toISOString();
-            store.state.pendingActions[idempKey] = {
-              clientActionId,
-              storyId: story.id,
-              userId: user.id,
-              characterId: myChar.id,
-              content: content.slice(0, 2000),
-              status: 'pending',
-              updatedAt: now,
-            };
-            broadcast(story.id, 'action_pending', {
-              clientActionId,
-              characterName: myChar.name,
-              storyId: story.id,
-            });
-
             if (story.status === 'open') {
               story.status = 'active';
             }
@@ -777,12 +871,33 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
               round,
               content: content.slice(0, 2000),
               clientActionId,
-              status: 'confirmed',
+              status: 'pending',
               karmaUserIds: [],
+              karmaVotes: {},
               createdAt: now,
             };
-            store.state.messages.push(actionMessage);
 
+            store.state.pendingActions[idempKey] = {
+              clientActionId,
+              storyId: story.id,
+              userId: user.id,
+              characterId: myChar.id,
+              actionMessageId: actionMessage.id,
+              content: content.slice(0, 2000),
+              status: 'pending',
+              updatedAt: now,
+            };
+            store.state.messages.push(actionMessage);
+            await store.persist();
+
+            broadcast(story.id, 'action_pending', {
+              clientActionId,
+              actionMessageId: actionMessage.id,
+              characterName: myChar.name,
+              storyId: story.id,
+            });
+
+            // 5. Now await narrator model generation
             const narration = await generateNarration({
               story,
               character: myChar,
@@ -807,8 +922,10 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
               clientActionId: null,
               status: 'confirmed',
               karmaUserIds: [],
+              karmaVotes: {},
               createdAt: narrNow,
             };
+            actionMessage.status = 'confirmed';
             store.state.messages.push(narrationMessage);
 
             story.round = round;
@@ -829,12 +946,12 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
                 story: storySummary(story, user),
               },
             };
-          })();
+          });
 
           inflightActions.set(idempKey, work);
           try {
             const result = await work;
-            return sendJson(res, result.status, result.body);
+            return sendJson(res, result.status, result.body, result.headers || {});
           } finally {
             inflightActions.delete(idempKey);
           }
@@ -862,44 +979,48 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           return sendJson(res, 200, { completionVotes: story.completionVotes, story: storySummary(story, user) });
         }
 
-        // POST /api/stories/:id/complete (host-only, generates Finale, locks read-only)
+        // POST /api/stories/:id/complete (host-only, serialized per story, generates Finale, locks read-only)
         if (method === 'POST' && sub === 'complete') {
           if (!user) return sendJson(res, 401, { error: 'Sign in required' });
           if (story.createdBy !== user.id) {
             return sendJson(res, 403, { error: 'Only the host can complete this story.' });
           }
-          if (story.status === 'completed') {
-            return sendJson(res, 409, { error: 'Story is already completed.' });
-          }
-          const cast = store.state.characters.filter((c) => c.storyId === story.id);
-          const msgs = store.state.messages.filter((m) => m.storyId === story.id);
-          const finale = await generateFinale({ story, characters: cast, messages: msgs });
-          const now = new Date().toISOString();
-          const finaleMsg = {
-            id: id('msg'),
-            storyId: story.id,
-            userId: null,
-            characterId: null,
-            characterName: 'Narrator',
-            role: 'narrator',
-            chapter: Math.max(1, story.round + 1),
-            round: story.round + 1,
-            isFinale: true,
-            provider: finale.provider,
-            content: finale.text,
-            clientActionId: null,
-            status: 'confirmed',
-            karmaUserIds: [],
-            createdAt: now,
-          };
-          store.state.messages.push(finaleMsg);
-          story.status = 'completed';
-          story.completedAt = now;
-          story.updatedAt = now;
-          await store.persist();
-          broadcast(story.id, 'message_created', { message: decorateMessage(finaleMsg, null) });
-          broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
-          return sendJson(res, 200, { story: storySummary(story, user), finale: decorateMessage(finaleMsg, user) });
+          const result = await runStoryExclusive(story.id, async () => {
+            if (story.status === 'completed') {
+              return { status: 409, body: { error: 'Story is already completed.' } };
+            }
+            const cast = store.state.characters.filter((c) => c.storyId === story.id);
+            const msgs = store.state.messages.filter((m) => m.storyId === story.id);
+            const finale = await generateFinale({ story, characters: cast, messages: msgs });
+            const now = new Date().toISOString();
+            const finaleMsg = {
+              id: id('msg'),
+              storyId: story.id,
+              userId: null,
+              characterId: null,
+              characterName: 'Narrator',
+              role: 'narrator',
+              chapter: Math.max(1, story.round + 1),
+              round: story.round + 1,
+              isFinale: true,
+              provider: finale.provider,
+              content: finale.text,
+              clientActionId: null,
+              status: 'confirmed',
+              karmaUserIds: [],
+              karmaVotes: {},
+              createdAt: now,
+            };
+            store.state.messages.push(finaleMsg);
+            story.status = 'completed';
+            story.completedAt = now;
+            story.updatedAt = now;
+            await store.persist();
+            broadcast(story.id, 'message_created', { message: decorateMessage(finaleMsg, null) });
+            broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
+            return { status: 200, body: { story: storySummary(story, user), finale: decorateMessage(finaleMsg, user) } };
+          });
+          return sendJson(res, result.status, result.body);
         }
 
         // POST /api/stories/:id/clone (host-only, fresh cast)
@@ -942,20 +1063,23 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           return sendJson(res, 201, { story: storySummary(cloned, user) });
         }
 
-        // POST /api/stories/:id/archive (host-only)
+        // POST /api/stories/:id/archive (host-only, serialized per story)
         if (method === 'POST' && sub === 'archive') {
           if (!user) return sendJson(res, 401, { error: 'Sign in required' });
           if (story.createdBy !== user.id) {
             return sendJson(res, 403, { error: 'Only the host can archive this story.' });
           }
-          story.status = 'archived';
-          story.updatedAt = new Date().toISOString();
-          await store.persist();
-          broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
-          return sendJson(res, 200, { story: storySummary(story, user) });
+          const result = await runStoryExclusive(story.id, async () => {
+            story.status = 'archived';
+            story.updatedAt = new Date().toISOString();
+            await store.persist();
+            broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
+            return { status: 200, body: { story: storySummary(story, user) } };
+          });
+          return sendJson(res, result.status, result.body);
         }
 
-        // POST /api/stories/:id/restart (host-only, confirmed restart preserving setup and cast)
+        // POST /api/stories/:id/restart (host-only, serialized per story, confirmed restart preserving setup and cast)
         if (method === 'POST' && sub === 'restart') {
           if (!user) return sendJson(res, 401, { error: 'Sign in required' });
           if (story.createdBy !== user.id) {
@@ -965,35 +1089,40 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           if (body.confirm !== true) {
             return sendJson(res, 400, { error: 'Confirmation is required to restart a story.' });
           }
-          store.state.messages = store.state.messages.filter((m) => m.storyId !== story.id);
-          for (const key of Object.keys(store.state.pendingActions)) {
-            if (key.startsWith(`${story.id}:`)) delete store.state.pendingActions[key];
-          }
-          const now = new Date().toISOString();
-          story.status = 'open';
-          story.round = 1;
-          story.completionVotes = [];
-          story.completedAt = null;
-          story.updatedAt = now;
-          const opening = {
-            id: id('msg'),
-            storyId: story.id,
-            userId: null,
-            characterId: null,
-            characterName: 'Narrator',
-            role: 'narrator',
-            chapter: 1,
-            round: 1,
-            content: buildOfflineOpening(story),
-            clientActionId: null,
-            status: 'confirmed',
-            karmaUserIds: [],
-            createdAt: now,
-          };
-          store.state.messages.push(opening);
-          await store.persist();
-          broadcast(story.id, 'story_restarted', { story: storySummary(story, null), opening: decorateMessage(opening, null) });
-          return sendJson(res, 200, { story: storySummary(story, user), opening: decorateMessage(opening, user) });
+          const result = await runStoryExclusive(story.id, async () => {
+            store.state.messages = store.state.messages.filter((m) => m.storyId !== story.id);
+            for (const key of Object.keys(store.state.pendingActions)) {
+              if (key.startsWith(`${story.id}:`)) delete store.state.pendingActions[key];
+            }
+            const now = new Date().toISOString();
+            story.status = 'open';
+            story.round = 1;
+            story.completionVotes = [];
+            story.completedAt = null;
+            story.updatedAt = now;
+            const opening = {
+              id: id('msg'),
+              storyId: story.id,
+              userId: null,
+              characterId: null,
+              characterName: 'Narrator',
+              role: 'narrator',
+              chapter: 1,
+              round: 1,
+              provider: 'offline-narrator',
+              content: buildOfflineOpening(story),
+              clientActionId: null,
+              status: 'confirmed',
+              karmaUserIds: [],
+              karmaVotes: {},
+              createdAt: now,
+            };
+            store.state.messages.push(opening);
+            await store.persist();
+            broadcast(story.id, 'story_restarted', { story: storySummary(story, null), opening: decorateMessage(opening, null) });
+            return { status: 200, body: { story: storySummary(story, user), opening: decorateMessage(opening, user) } };
+          });
+          return sendJson(res, result.status, result.body);
         }
 
         // POST /api/stories/:id/invites (host-only)
@@ -1034,7 +1163,7 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
         }
       }
 
-      // --- Karma on peers' actions ---
+      // --- Peer Up/Down Karma (costs voter 1 karma point for a new vote; withdrawing refunds 1 point) ---
       const karmaMatch = pathname.match(/^\/api\/messages\/([^/]+)\/karma$/);
       if (method === 'POST' && karmaMatch) {
         if (!user) return sendJson(res, 401, { error: 'Sign in required' });
@@ -1046,16 +1175,40 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           return sendJson(res, 403, { error: 'Access denied' });
         }
         if (msg.userId && msg.userId === user.id) {
-          return sendJson(res, 400, { error: 'You cannot award karma to your own action.' });
+          return sendJson(res, 400, { error: 'You cannot vote karma on your own action.' });
         }
-        if (!Array.isArray(msg.karmaUserIds)) msg.karmaUserIds = [];
-        const idx = msg.karmaUserIds.indexOf(user.id);
-        if (idx >= 0) msg.karmaUserIds.splice(idx, 1);
-        else msg.karmaUserIds.push(user.id);
+        const body = await readJsonBody(req).catch(() => ({}));
+        const direction = body.direction === 'down' || body.direction === -1 ? -1 : 1;
+
+        const votesMap = { ...getKarmaVotesMap(msg) };
+        const prevVote = votesMap[user.id] || 0;
+        const currentBalance = typeof user.karmaBalance === 'number' ? user.karmaBalance : 10;
+
+        if (prevVote === direction) {
+          // Withdrawing existing vote refunds the 1-point cost
+          delete votesMap[user.id];
+          user.karmaBalance = currentBalance + 1;
+        } else if (prevVote === 0) {
+          // New vote costs 1 karma point
+          if (currentBalance < 1) {
+            return sendJson(res, 400, { error: 'Not enough karma points (voting costs 1 point).' });
+          }
+          votesMap[user.id] = direction;
+          user.karmaBalance = currentBalance - 1;
+        } else {
+          // Switching +1 <-> -1 keeps the same 1-point cost
+          votesMap[user.id] = direction;
+          user.karmaBalance = currentBalance;
+        }
+
+        msg.karmaVotes = votesMap;
+        msg.karmaUserIds = Object.entries(votesMap)
+          .filter(([, v]) => v === 1)
+          .map(([k]) => k);
         await store.persist();
         const decorated = decorateMessage(msg, user);
         broadcast(msg.storyId, 'karma_updated', { messageId: msg.id, karmaCount: decorated.karmaCount });
-        return sendJson(res, 200, { message: decorated });
+        return sendJson(res, 200, { message: decorated, karmaBalance: user.karmaBalance });
       }
 
       return sendJson(res, 404, { error: 'Not found' });

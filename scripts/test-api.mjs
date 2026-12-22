@@ -102,6 +102,51 @@ async function run() {
     assert.equal(jFull.status, 409);
     check('atomic join, host play, duplicate guard, and capacity enforcement');
 
+    // 4b. Concurrent last-seat regression test: 1 of 2 seats filled, two concurrent joins MUST yield 201 + 409
+    const raceStoryRes = await elara.req('/api/stories', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Last Seat Race Test',
+        premise: 'A narrow bridge with room for strictly two travelers.',
+        mainQuest: 'Verify concurrent seat claims return exactly one 201 and one 409.',
+        maxPlayers: 2,
+      }),
+    });
+    assert.equal(raceStoryRes.status, 201);
+    const raceStoryId = raceStoryRes.data.story.id;
+    const seat1 = await elara.req(`/api/stories/${raceStoryId}/characters`, {
+      method: 'POST',
+      body: JSON.stringify({ name: 'First Seat', ancestry: 'Human', roleClass: 'Scout' }),
+    });
+    assert.equal(seat1.status, 201);
+    const [raceJoinA, raceJoinB] = await Promise.all([
+      thorne.req(`/api/stories/${raceStoryId}/characters`, {
+        method: 'POST',
+        body: JSON.stringify({ name: 'Racer Thorne', ancestry: 'Dwarf', roleClass: 'Warden' }),
+      }),
+      mira.req(`/api/stories/${raceStoryId}/characters`, {
+        method: 'POST',
+        body: JSON.stringify({ name: 'Racer Mira', ancestry: 'Sylph', roleClass: 'Envoy' }),
+      }),
+    ]);
+    assert.deepEqual([raceJoinA.status, raceJoinB.status].sort((a, b) => a - b), [201, 409]);
+    const afterRaceStory = await elara.req(`/api/stories/${raceStoryId}`);
+    assert.equal(afterRaceStory.data.characters.length, 2);
+    check('concurrent last-seat join strictly yields 201 + 409');
+
+    // 4c. Restrict /api/auth/demo to isDemo users only
+    const guestRes = await makeClient(() => srv.baseUrl).req('/api/auth/guest', {
+      method: 'POST',
+      body: JSON.stringify({ displayName: 'Non Demo Guest' }),
+    });
+    assert.equal(guestRes.status, 201);
+    const nonDemoLogin = await makeClient(() => srv.baseUrl).req('/api/auth/demo', {
+      method: 'POST',
+      body: JSON.stringify({ handle: guestRes.data.user.handle }),
+    });
+    assert.equal(nonDemoLogin.status, 404);
+    check('/api/auth/demo restricted to isDemo users only');
+
     // 5. Private story denial & invite unlock
     const privCreated = await elara.req('/api/stories', {
       method: 'POST',
@@ -172,6 +217,9 @@ async function run() {
     assert.equal(race1.status, 201);
     assert.ok(race2.status === 200 || race2.status === 201);
     assert.equal(race1.data.actionMessage.id, race2.data.actionMessage.id);
+    assert.ok(race1.data.narrationMessage?.id, 'First paired duplicate action must include narration');
+    assert.ok(race2.data.narrationMessage?.id, 'Second paired duplicate action must include narration');
+    assert.equal(race1.data.narrationMessage.id, race2.data.narrationMessage.id);
 
     const replay = await elara.req(`/api/stories/${storyId}/actions`, {
       method: 'POST',
@@ -225,21 +273,96 @@ async function run() {
     assert.equal(retriedAfterReload.status, 201);
     check('persistence & retry after server reload/restart');
 
-    // 9. Second identity acts + karma on peer (self-karma blocked)
+    // 8b. Simulate unfinished action persisted before crash -> recover narration on replay
+    const storeFile = path.join(dataDir, 'eventfy-store.json');
+    const rawStore = JSON.parse(await fs.readFile(storeFile, 'utf8'));
+    const crashActionId = 'act-crash-recover-1';
+    const crashMsgId = 'msg-crash-unfinished-1';
+    rawStore.messages.push({
+      id: crashMsgId,
+      storyId,
+      userId: authE.data.user.id,
+      characterId: j1.data.character.id,
+      characterName: 'Elara Test',
+      role: 'action',
+      chapter: 2,
+      round: 2,
+      content: 'I catch the loose brass bolt before it slips into the spillway.',
+      clientActionId: crashActionId,
+      status: 'pending',
+      karmaUserIds: [],
+      karmaVotes: {},
+      createdAt: new Date().toISOString(),
+    });
+    rawStore.pendingActions[`${storyId}:${authE.data.user.id}:${crashActionId}`] = {
+      clientActionId: crashActionId,
+      storyId,
+      userId: authE.data.user.id,
+      characterId: j1.data.character.id,
+      actionMessageId: crashMsgId,
+      content: 'I catch the loose brass bolt before it slips into the spillway.',
+      status: 'pending',
+      updatedAt: new Date().toISOString(),
+    };
+    await fs.writeFile(storeFile, JSON.stringify(rawStore, null, 2), 'utf8');
+    await srv.close();
+    srv = await startServer(dataDir);
+
+    const recovered = await elara.req(`/api/stories/${storyId}/actions`, {
+      method: 'POST',
+      body: JSON.stringify({ clientActionId: crashActionId, content: 'I catch the loose brass bolt before it slips into the spillway.' }),
+    });
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.data.recovered, true);
+    assert.equal(recovered.data.actionMessage.id, crashMsgId);
+    assert.equal(recovered.data.actionMessage.status, 'confirmed');
+    assert.ok(recovered.data.narrationMessage?.content);
+    assert.equal(recovered.data.narrationMessage.provider, 'offline-narrator');
+    const afterRecover = await elara.req(`/api/stories/${storyId}`);
+    assert.equal(afterRecover.data.messages.filter((m) => m.clientActionId === crashActionId).length, 1);
+    check('recover unfinished action on replay after restart without duplicate');
+
+    // 9. User-scoped clientActionId: same clientActionId from two users creates two separate actions
     const thorneAct = await thorne.req(`/api/stories/${storyId}/actions`, {
       method: 'POST',
-      body: JSON.stringify({ clientActionId: 'act-thorne-1', content: 'I brace the iron lever with my shoulder.' }),
+      body: JSON.stringify({ clientActionId: crashActionId, content: 'I brace the iron lever with my shoulder.' }),
     });
     assert.equal(thorneAct.status, 201);
-    const elaraActionId = race1.data.actionMessage.id;
+    assert.notEqual(thorneAct.data.actionMessage.id, crashMsgId);
+    check('user-scoped clientActionId prevents cross-user collision');
 
-    const selfKarma = await elara.req(`/api/messages/${elaraActionId}/karma`, { method: 'POST' });
+    // 9b. Peer up/down karma costing one point (and refund on withdraw)
+    const elaraActionId = race1.data.actionMessage.id;
+    const selfKarma = await elara.req(`/api/messages/${elaraActionId}/karma`, {
+      method: 'POST',
+      body: JSON.stringify({ direction: 'up' }),
+    });
     assert.equal(selfKarma.status, 400);
 
-    const peerKarma = await thorne.req(`/api/messages/${elaraActionId}/karma`, { method: 'POST' });
-    assert.equal(peerKarma.status, 200);
-    assert.equal(peerKarma.data.message.karmaCount, 1);
-    check('multi-player action & peer karma enforcement');
+    const upKarma = await thorne.req(`/api/messages/${elaraActionId}/karma`, {
+      method: 'POST',
+      body: JSON.stringify({ direction: 'up' }),
+    });
+    assert.equal(upKarma.status, 200);
+    assert.equal(upKarma.data.message.karmaCount, 1);
+    assert.equal(upKarma.data.karmaBalance, 9);
+
+    const flipDown = await thorne.req(`/api/messages/${elaraActionId}/karma`, {
+      method: 'POST',
+      body: JSON.stringify({ direction: 'down' }),
+    });
+    assert.equal(flipDown.status, 200);
+    assert.equal(flipDown.data.message.karmaCount, -1);
+    assert.equal(flipDown.data.karmaBalance, 9);
+
+    const withdraw = await thorne.req(`/api/messages/${elaraActionId}/karma`, {
+      method: 'POST',
+      body: JSON.stringify({ direction: 'down' }),
+    });
+    assert.equal(withdraw.status, 200);
+    assert.equal(withdraw.data.message.karmaCount, 0);
+    assert.equal(withdraw.data.karmaBalance, 10);
+    check('peer up/down karma costs 1 pt, flips without double-charge, and refunds on withdraw');
 
     // 10. Completion votes & host-only finish with Finale
     const vote1 = await thorne.req(`/api/stories/${storyId}/vote-complete`, { method: 'POST' });
@@ -306,6 +429,36 @@ async function run() {
     assert.equal(lb.status, 200);
     assert.ok(lb.data.entries.length >= 4);
     check('archive story and leaderboard aggregation');
+
+    // 15. Verify test headers are strictly DISABLED by default
+    const defaultSrv = await createEventfyServer({ dataDir });
+    await new Promise((resolve) => defaultSrv.server.listen(0, '127.0.0.1', resolve));
+    const defaultPort = defaultSrv.server.address().port;
+    try {
+      const defStory = await fetch(`http://127.0.0.1:${defaultPort}/api/stories`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Eventfy-Session': authE.data.token },
+        body: JSON.stringify({
+          title: 'Default Server Header Check',
+          premise: 'Verifying test headers cannot force 429 in default mode.',
+          mainQuest: 'Confirm 429 header is ignored by default.',
+        }),
+      }).then((r) => r.json());
+      await fetch(`http://127.0.0.1:${defaultPort}/api/stories/${defStory.story.id}/characters`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Eventfy-Session': authE.data.token },
+        body: JSON.stringify({ name: 'Checker', ancestry: 'Human', roleClass: 'Scholar' }),
+      });
+      const defAct = await fetch(`http://127.0.0.1:${defaultPort}/api/stories/${defStory.story.id}/actions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Eventfy-Session': authE.data.token, 'X-Simulate-429': 'true' },
+        body: JSON.stringify({ clientActionId: 'act-no-sim-429', content: 'I check the lock calmly.' }),
+      });
+      assert.equal(defAct.status, 201, 'X-Simulate-429 must be ignored when allowTestHeaders is false');
+    } finally {
+      await new Promise((resolve) => defaultSrv.server.close(resolve));
+    }
+    check('test headers disabled by default');
 
     console.log(`\nEventfy v2 API Test Suite (${results.length} checks):`);
     for (const line of results) console.log(`  ${line}`);
