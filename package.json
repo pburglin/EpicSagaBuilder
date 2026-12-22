@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.1.6",
-    "@supabase/supabase-js": "^2.38.0",
+    "@supabase/supabase-js": "^2.121.0",
     "lucide-react": "^0.344.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
