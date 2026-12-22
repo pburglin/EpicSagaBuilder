@@ -21,8 +21,69 @@ interface LLMResponse {
   }[];
 }
 
+// Never log prompts, bearer tokens, raw provider errors or completion text.
+export class NarrationError extends Error {
+  constructor(message: string, readonly retryAt = 0) {
+    super(message);
+  }
+}
+
+function retryDeadline(header: string | null) {
+  if (!header) return Date.now() + 60000;
+  const timestamp = /^\d+$/.test(header) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+  return Number.isFinite(timestamp) ? timestamp : Date.now() + 60000;
+}
+
+async function requestCompletion(payload: { model: string; messages: { role: string; content: string }[] }): Promise<LLMResponse> {
+  const endpoint = import.meta.env.VITE_LLM_API_ENDPOINT;
+  const start = Date.now();
+  let status: number | undefined;
+  function fail(reason: string, message: string, retryAt = 0): never {
+    console.error('LLM request failed', { reason, status, model: payload.model, elapsedMs: Date.now() - start });
+    throw new NarrationError(message, retryAt);
+  }
+
+  if (!endpoint || !payload.model) {
+    fail('configuration', 'The narrator endpoint or model is missing.');
+  }
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + import.meta.env.VITE_LLM_API_KEY
+      },
+      body: JSON.stringify(payload)
+    });
+    status = response.status;
+    if (!response.ok) {
+      const body = await response.text();
+      if (/not available in your subscription tier/i.test(body)) {
+        fail('model_access', 'The narrator model is unavailable on the current subscription tier. The site owner must select an available model.');
+      }
+      if (status === 429) {
+        fail('rate_limit', 'The narrator reached a rate limit.',
+          retryDeadline(response.headers.get('Retry-After')));
+      }
+      if (status === 401 || status === 403) fail('access_denied', 'The narrator service denied access. Check the model and API credentials.');
+      fail('http', `The narrator service returned HTTP ${status}.`);
+    }
+    const data: LLMResponse = await response.json();
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string' || !content.trim()) {
+      fail('empty_response', 'The narrator returned no text.');
+    }
+    return data;
+  } catch (error) {
+    if (error instanceof NarrationError) throw error;
+    if (error instanceof SyntaxError) return fail('invalid_json', 'The narrator sent an unreadable response.');
+    return fail('network', 'Could not reach the narrator service. Check connectivity and browser access.');
+  }
+}
+
 // Message history management
 let storyId: string = '';
+let turnsSinceSummary = 0;
 let coreStoryFacts: string = ''; // Tier 1: Core story facts
 let recentMessageBuffer: LLMMessage[] = []; // Tier 2: Recent messages
 let summarizedChunks: string[] = []; // Tier 3: Summarized older messages
@@ -31,6 +92,8 @@ export async function initializeMessageHistory(systemPrompt: string, inStoryId: 
   //console.log('Initializing message history with system prompt');
 
   storyId = inStoryId;
+  turnsSinceSummary = 0;
+  summarizedChunks = [];
   
   // Load story context from the database into coreStoryFacts
   coreStoryFacts = await loadStoryContext(storyId);
@@ -39,7 +102,8 @@ export async function initializeMessageHistory(systemPrompt: string, inStoryId: 
   const storyMessages = await loadStoryMessages(storyId);
 
   recentMessageBuffer = storyMessages
-    .filter(msg => msg.type === 'narrator')
+    .filter(msg => msg.type === 'narrator' &&
+      msg.content !== 'An error occurred while generating the narration. Please try again later.')
     .map(msg => ({
       role: 'assistant' as const,
       content: msg.content
@@ -53,7 +117,7 @@ export async function initializeMessageHistory(systemPrompt: string, inStoryId: 
     recentMessageBufferLength: recentMessageBuffer.length
   });
 
-  console.log('recentMessageBuffer: ', recentMessageBuffer);
+
 }
 
 // Simple token estimation (characters / 4 is a common approximation)
@@ -73,31 +137,8 @@ async function extractKeyFacts(messages: LLMMessage[]): Promise<string> {
   };
 
   try {
-    const response = await fetch(import.meta.env.VITE_LLM_API_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + import.meta.env.VITE_LLM_API_KEY
-      },
-      body: JSON.stringify(requestPayload)
-    });
-
-    if (!response.ok) {
-      const error = await response.text();
-      console.error('❌ LLM Error Response (extractKeyFacts):', {
-        status: response.status,
-        statusText: response.statusText,
-        error
-      });
-      throw new Error(`Failed to extract key facts: ${error}`);
-    }
-
-    const data: LLMResponse = await response.json();
-    const content = data.choices[0]?.message.content;
-    if (!content) {
-      console.error('❌ LLM Response Error (extractKeyFacts): No content in response');
-      throw new Error('No content in response');
-    }
+    const data = await requestCompletion(requestPayload);
+    const content = data.choices[0].message.content;
     return content;
   } catch (error) {
     console.error('Error extracting key facts:', error);
@@ -119,31 +160,8 @@ async function compressMessageBuffer(messages: LLMMessage[]): Promise<LLMMessage
   };
 
   try {
-    const response = await fetch(import.meta.env.VITE_LLM_API_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + import.meta.env.VITE_LLM_API_KEY
-      },
-      body: JSON.stringify(requestPayload)
-    });
-
-    if (!response.ok) {
-      const error = await response.text();
-      console.error('❌ LLM Error Response (compressMessageBuffer):', {
-        status: response.status,
-        statusText: response.statusText,
-        error
-      });
-      throw new Error(`Failed to compress message buffer: ${error}`);
-    }
-
-    const data: LLMResponse = await response.json();
-    const content = data.choices[0]?.message.content;
-    if (!content) {
-      console.error('❌ LLM Response Error (compressMessageBuffer): No content in response');
-      throw new Error('No content in response');
-    }
+    const data = await requestCompletion(requestPayload);
+    const content = data.choices[0].message.content;
     // Return the summary as a single message
     return [{ role: 'assistant', content: `Summary of previous events: ${content}` }];
   } catch (error) {
@@ -217,56 +235,30 @@ async function getMessageHistory(): Promise<LLMMessage[]> {
   return messagesToSend;
 }
 
-async function addMessageToHistory(message: LLMMessage): Promise<void> {
-  // Add new messages to the recentMessageBuffer
-  recentMessageBuffer.push(message);
-  console.log('Added message to recentMessageBuffer:', {
-    role: message.role,
-    contentPreview: message.content.slice(0, 50) + '...',
-    totalMessages: recentMessageBuffer.length
-  });
+async function rememberTurn(prompt: string, content: string) {
+  recentMessageBuffer.push({ role: 'user', content: prompt }, { role: 'assistant', content });
+  // Batch maintenance instead of spending up to four extra API calls per turn.
+  if (++turnsSinceSummary < 5) return;
+  turnsSinceSummary = 0;
 
-  // Implement logic to manage recentMessageBuffer size and create summarized chunks
-  const maxRecentMessages = 20; // Example: Keep up to 20 recent messages
-  const maxSummarizedChunks = 5; // Example: Keep up to 5 summarized chunks
-
-  if (recentMessageBuffer.length > maxRecentMessages) {
-    // Identify messages to summarize (excluding the system message)
-    const systemMessageIndex = recentMessageBuffer.findIndex(msg => msg.role === 'system');
-    const messagesToSummarize = recentMessageBuffer.slice(systemMessageIndex + 1, recentMessageBuffer.length - (maxRecentMessages - (systemMessageIndex !== -1 ? 1 : 0)));
-
-    if (messagesToSummarize.length > 0) {
-      console.log(`Summarizing ${messagesToSummarize.length} old messages.`);
-      const summary = await compressMessageBuffer(messagesToSummarize);
-      summarizedChunks.push(...summary.map(s => s.content)); // Add content of summary messages
-      console.log(`Added a new summarized chunk. Total chunks: ${summarizedChunks.length}`);
-
-      // Trim summarized chunks if necessary (keep oldest)
-      if (summarizedChunks.length > maxSummarizedChunks) {
-        summarizedChunks = summarizedChunks.slice(-maxSummarizedChunks);
-        console.log(`Trimmed summarizedChunks to ${summarizedChunks.length} chunks.`);
-      }
+  if (recentMessageBuffer.length > 20) {
+    // Retain the system message and the most recent five turns.
+    const older = recentMessageBuffer.slice(1, -10);
+    const summary = await compressMessageBuffer(older);
+    if (summary.length) {
+      summarizedChunks = [...summarizedChunks, ...summary.map(item => item.content)].slice(-5);
+      recentMessageBuffer.splice(1, older.length);
     }
-
-    // Keep the system message and the most recent messages after summarization
-    const messagesToKeep = systemMessageIndex !== -1 ? [recentMessageBuffer[systemMessageIndex], ...recentMessageBuffer.slice(-(maxRecentMessages - 1))] : recentMessageBuffer.slice(-maxRecentMessages);
-    recentMessageBuffer = messagesToKeep;
-    console.log(`Trimmed recentMessageBuffer to ${recentMessageBuffer.length} messages.`);
+    return;
   }
 
-  // Periodically update core story facts based on summarized chunks and recent messages
-  // This is a simplified approach; a more sophisticated method might analyze content for key changes
-  if (summarizedChunks.length > 0 || recentMessageBuffer.length > (maxRecentMessages / 2)) { // Update condition
-    const allContextMessages = [
-      ...recentMessageBuffer.filter(msg => msg.role !== 'system'), // Exclude system prompt for fact extraction
-      ...summarizedChunks.map(chunk => ({ role: 'assistant' as const, content: chunk }))
-    ];
-    const newCoreFacts = await extractKeyFacts(allContextMessages);
-    if (newCoreFacts && newCoreFacts !== coreStoryFacts) {
-      coreStoryFacts = newCoreFacts;
-      updateStoryContext(storyId, coreStoryFacts); // Save updated facts to DB
-      console.log('Updated core story facts.');
-    }
+  const facts = await extractKeyFacts([
+    ...summarizedChunks.map(chunk => ({ role: 'assistant' as const, content: chunk })),
+    ...recentMessageBuffer.filter(msg => msg.role !== 'system')
+  ]);
+  if (facts && facts !== coreStoryFacts) {
+    coreStoryFacts = facts;
+    updateStoryContext(storyId, facts).catch(() => console.warn('Could not save story context'));
   }
 }
 
@@ -283,25 +275,8 @@ export async function aiOptimize(input: string): Promise<string> {
   };
 
   try {
-    const response = await fetch(import.meta.env.VITE_LLM_API_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + import.meta.env.VITE_LLM_API_KEY
-      },
-      body: JSON.stringify(requestPayload)
-    });
-
-    if (!response.ok) {
-      const error = await response.text();
-      throw new Error(`Failed to optimize text: ${error}`);
-    }
-
-    const data: LLMResponse = await response.json();
-    const content = data.choices[0]?.message.content;
-    if (!content) {
-      throw new Error('No content in response');
-    }
+    const data = await requestCompletion(requestPayload);
+    const content = data.choices[0].message.content;
 
     return content.slice(0, 500); // Ensure it's within limit
   } catch (error) {
@@ -314,16 +289,13 @@ async function generateImageFromText(text: string, style: string = 'anime style'
   const imagePromptMaxChars = Number(import.meta.env.VITE_IMAGE_PROMPT_MAX_CHARS || 1024);
   const truncatedText = text.length > imagePromptMaxChars ? text.substring(0, imagePromptMaxChars) : text;
   const imagePrompt = `https://image.pollinations.ai/prompt/${style} ${truncatedText}`;
-  console.log('imagePrompt: ', imagePrompt);
+
   return imagePrompt;
 }
 
 export async function generateNarration(prompt: string, style: string = 'anime style'): Promise<{ text: string; imageUrl?: string }> {
-  // Add user prompt to history first
-  await addMessageToHistory({ role: 'user', content: prompt });
-  
-  // Get message history including the new prompt
   const messages = await getMessageHistory();
+  messages.push({ role: 'user', content: prompt });
   
   const requestPayload = {
     model: import.meta.env.VITE_LLM_MODEL_NAME,
@@ -332,77 +304,19 @@ export async function generateNarration(prompt: string, style: string = 'anime s
     temperature: Number(import.meta.env.VITE_LLM_STORY_TEMPERATURE || 0.7),
   };
 
-  console.log('🚀 LLM Request:', {
-    endpoint: import.meta.env.VITE_LLM_API_ENDPOINT,
-    messageCount: messages.length,
-    lastMessage: messages[messages.length - 1].content.slice(0, 50) + '...'
-  });
-
-  try {
-    const startTime = Date.now();
-    const response = await fetch(import.meta.env.VITE_LLM_API_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + import.meta.env.VITE_LLM_API_KEY
-      },
-      body: JSON.stringify(requestPayload)
+  const start = Date.now();
+  const data = await requestCompletion(requestPayload);
+  let content = data.choices[0].message.content;
+  if (data.choices[0].finish_reason === 'length') {
+    // Bound continuations and commit the prompt only after a complete request.
+    const next = await requestCompletion({
+      ...requestPayload,
+      messages: [...messages, { role: 'assistant', content },
+        { role: 'user', content: 'Continue and complete the last message.' }]
     });
-
-    if (!response.ok) {
-      const error = await response.text();
-      console.error('❌ LLM Error Response:', {
-        status: response.status,
-        statusText: response.statusText,
-        error
-      });
-      throw new Error(`Failed to generate narration: ${error}`);
-    }
-
-    const data: LLMResponse = await response.json();
-    console.log('✅ LLM Response:', {
-      id: data.id,
-      model: data.model,
-      contentPreview: data.choices[0]?.message.content.slice(0, 50) + '...',
-      finishReason: data.choices[0]?.finish_reason
-    });
-
-    let content = data.choices[0]?.message.content;
-    if (!content) {
-      console.error('❌ LLM Response Error: No content in response');
-      throw new Error('No content in response');
-    }
-
-    // Store assistant's response in history
-    await addMessageToHistory({ role: 'assistant', content });
-
-    // if message is incomplete, request LLM to finish its previous response
-    if (data.choices[0] && data.choices[0]?.finish_reason==='length') {
-      console.log('Requested LLM to complete its last message');
-      const nextPart = await generateNarration("Continue and complete the last message with role assistant.");
-      content += nextPart;
-    }
-
-    console.log('final content:', content);
-
-    // Update response time tracking
-    const endTime = Date.now();
-    updateLastResponseTime(startTime, endTime);
-
-    let imageUrl: string | undefined;
-    try {
-      imageUrl = await generateImageFromText(content, style);
-      console.log('Generated image URL:', imageUrl);
-    } catch (error) {
-      console.error('Error generating image:', error);
-      // Continue without image if generation fails
-    }
-
-    return { text: content, imageUrl };
-  } catch (error) {
-    console.error('Error generating narration:', error);
-    // Return an empty response instead of throwing an error
-    return { text: 'An error occurred while generating the narration. Please try again later.' };
+    content += next.choices[0].message.content;
   }
+  await rememberTurn(prompt, content);
+  updateLastResponseTime(start, Date.now());
+  return { text: content, imageUrl: await generateImageFromText(content, style) };
 }
-

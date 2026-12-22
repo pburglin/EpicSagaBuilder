@@ -17,7 +17,10 @@ await build({
   define: {
     'import.meta.env.VITE_SUPABASE_URL': '"https://test.invalid"',
     'import.meta.env.VITE_SUPABASE_ANON_KEY': '"test"',
-    'import.meta.env.VITE_USE_MOCK_LLM': '"true"',
+    'import.meta.env.VITE_USE_MOCK_LLM': '"false"',
+    'import.meta.env.VITE_LLM_API_ENDPOINT': '"https://model.invalid/v1/chat/completions"',
+    'import.meta.env.VITE_LLM_API_KEY': '"fixture"',
+    'import.meta.env.VITE_LLM_MODEL_NAME': '"unavailable-test-model"',
     'import.meta.env.VITE_INVITE_CODE_MODE': '"none"'
   },
   build: {
@@ -50,6 +53,7 @@ const hero = {
 const story = {
   id: 's',
   title: 'Moon Quest',
+  image_url: 'https://images.invalid/moon.png',
   description: 'Find the relic',
   characters: [hero],
   status: 'active',
@@ -77,6 +81,7 @@ globalThis.WebSocket = w.WebSocket = class {
     this.readyState = 3;
   }
 };
+const requests = [];
 const failures = [],
   writes = [];
 const goto = p => {
@@ -87,6 +92,17 @@ w.HTMLElement.prototype.scrollIntoView = () => {};
 w.addEventListener('error', e => failures.push(e.message));
 globalThis.fetch = w.fetch = async (url, options = {}) => {
   const u = new URL(url);
+  if (u.host === 'model.invalid') {
+    requests.push(JSON.parse(options.body));
+    if (requests.length === 1) return Response.json({
+      message: 'This model is not available in your subscription tier'
+    }, { status: 403 });
+    if (requests.length === 2) return Response.json({
+      object: 'error', message: 'Rate limit exceeded', type: 'rate_limited',
+      param: null, code: '1300', raw_status_code: 429
+    }, { status: 429, headers: { 'Retry-After': '1' } });
+    return Response.json({ choices: [{ message: { content: 'Nova finds a path.' }, finish_reason: 'stop' }] });
+  }
   if (options.body && ['POST', 'PATCH'].includes(options.method) && u.pathname.startsWith('/rest/')) writes.push([u.pathname, JSON.parse(options.body)]);
   if (u.pathname === '/rest/v1/rpc/increment_story_authors') return Response.json(null);
   if (u.pathname === '/rest/v1/story_messages' && options.method === 'POST') return Response.json({
@@ -144,6 +160,19 @@ const fill = (sel, value) => {
 };
 try {
   await text('Moon Quest');
+  async function failCover() {
+    const cover = $('img[alt="Moon Quest"]');
+    assert.ok(cover);
+    cover.dispatchEvent(new w.Event('error'));
+    await wait(() => $('[role=img][aria-label="Moon Quest"]'));
+    const color = $('[role=img][aria-label="Moon Quest"]').style.backgroundColor;
+    assert.ok(color);
+    return color;
+  }
+  const coverColor = await failCover();
+  const avatar = $('[role=img][aria-label="Nova"]');
+  assert.ok(avatar.classList.contains('rounded-full'));
+  assert.notEqual(avatar.style.backgroundColor, coverColor);
   await route('/faq');
   await text('Frequently Asked Questions');
   await route('/terms');
@@ -152,6 +181,8 @@ try {
   await text('Moon Quest');
   await route('/stories/s');
   await text('Available Classes');
+  assert.equal(await failCover(), coverColor);
+  console.log('PASS broken cover uses same color on card and detail, missing avatar is circular');
   const quest = [...document.querySelectorAll('h2')].find(h => h.textContent.includes('Main Quest'));
   assert.ok(quest);
   quest.click();
@@ -209,13 +240,37 @@ try {
   await wait(() => $(action) && !$(action).disabled);
   fill(action, 'Search the cave');
   await click('form button[type=submit]');
+  await text('subscription tier');
+  const retry = '[role=alert] button';
+  assert.equal(writes.filter(([p]) => p.endsWith('/start_story_round')).length, 1);
+  assert.equal(writes.filter(([p]) => p.endsWith('/story_messages')).length, 4);
+  await click(retry);
+  await text('rate limit');
+  assert.ok($(retry).disabled);
+  await wait(() => !$(retry).disabled);
+  assert.equal(requests.length, 2);
+  await click(retry);
   await wait(() => writes.filter(([p]) => p.endsWith('/start_story_round')).length === 2);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[0].messages, requests[2].messages);
+  assert.equal(writes.filter(([p]) => p.endsWith('/story_messages')).length, 5);
+  assert.equal(writes.filter(([p]) => p.endsWith('/record_player_action')).length, 1);
+  assert.equal($(retry), null);
+  console.log('PASS tier denial, Mistral 1300 cooldown and retry without duplicate actions');
   assert.ok(writes.some(([p, b]) => p.endsWith('/record_player_action') && b.character_id === 'c'));
   const sent = writes.filter(([p]) => p.endsWith('/story_messages')).slice(-2);
   assert.equal(sent[0][1][0].content, 'Search the cave');
   assert.equal(sent[1][1].type, 'narrator');
   assert.match(sent[1][1].content, /Nova/);
-  console.log('PASS player action, mock narration, round advancement');
+  console.log('PASS player action, simulated provider response, round advancement');
+  for (let turn = 3; turn <= 12; turn++) {
+    await wait(() => !$(action).disabled);
+    fill(action, 'Continue exploring');
+    await click('form button[type=submit]');
+    await wait(() => writes.filter(([p]) => p.endsWith('/start_story_round')).length === turn);
+  }
+  assert.equal(requests.length, 15); // 11 narrations, two denied attempts and two maintenance calls.
+  console.log('PASS eleven turns with two batched context updates');
   assert.deepEqual(failures, []);
 } catch (e) {
   console.error(e);

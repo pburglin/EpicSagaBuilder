@@ -10,7 +10,7 @@ interface StoryConsoleProps {
   onLeaveStory: () => void;
   onCompleteStory: () => void;
   isEnabled: boolean;
-  hasError?: boolean;
+  paused?: boolean;
 }
 
 export default function StoryConsole({
@@ -18,12 +18,11 @@ export default function StoryConsole({
   onSendMessage,
   character,
   isEnabled,
-  hasError = false
+  paused = false
 }: StoryConsoleProps) {
   const [message, setMessage] = useState('');
   const [timer, setTimer] = useState(0);
   const [progressStartTime, setProgressStartTime] = useState<number | null>(null);
-  const [timerInterval, setTimerInterval] = useState<ReturnType<typeof setInterval> | null>(null);
   const [progress, setProgress] = useState(0);
   const [quickActionsVisible, setQuickActionsVisible] = useState(window.innerWidth > 768);
   const toggleQuickActions = () => setQuickActionsVisible(!quickActionsVisible);
@@ -45,10 +44,8 @@ export default function StoryConsole({
       const interval = setInterval(() => {
         setTimer(prev => prev + 1);
       }, 1000);
-      setTimerInterval(interval);
       return () => clearInterval(interval);
     } else {
-      if (timerInterval) clearInterval(timerInterval);
       setTimer(0);
       setProgressStartTime(Date.now());
     }
@@ -56,13 +53,13 @@ export default function StoryConsole({
 
   // Separate effect for progress updates
   useEffect(() => {
-    if (!isEnabled && progressStartTime) {
+    if (!isEnabled && !paused && progressStartTime) {
       const interval = setInterval(() => {
         setProgress(getEstimatedProgress(progressStartTime));
       }, 5000);
       return () => clearInterval(interval);
     }
-  }, [isEnabled, progressStartTime]);
+  }, [isEnabled, paused, progressStartTime]);
 
   function getWaitingMessage(): string {
     if (character.status === 'archived') {
@@ -103,12 +100,7 @@ export default function StoryConsole({
             <span>{Math.floor(timer / 60)}:{(timer % 60).toString().padStart(2, '0')}</span>
           </div>
         </div>
-        {hasError && (
-          <span className="text-sm text-red-600 animate-pulse italic">
-            The AI is experiencing high traffic. Please try again in a few moments...
-          </span>
-        )}
-        {!isEnabled && (
+        {!isEnabled && !paused && (
           <span className="text-sm text-gray-500 dark:text-gray-400 italic">
             {getWaitingMessage()}
           </span>

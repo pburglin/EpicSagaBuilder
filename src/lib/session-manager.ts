@@ -23,6 +23,7 @@ export class StorySessionManager {
   }
 
   async initialize(): Promise<void> {
+    this.pendingActions.clear();
     // Initialize LLM service
     this.llmService = await LLMFactory.create(this.story);
     
@@ -41,29 +42,15 @@ export class StorySessionManager {
       await recordPlayerAction(this.currentRoundId, character.id);
     }
 
-    /*
-    // Check if all active characters have submitted actions
-    const activeCharacters = this.story.characters.filter(char => char.status === 'active');
-    if (this.pendingActions.size === activeCharacters.length) {
-      console.log('All active characters submitted actions, lets complete the round');
-      await this.processRound();
-    } else {
-      console.log('Waiting for ' + (activeCharacters.length - this.pendingActions.size) + ' character(s) to complete the round...');
-    }
-    */
-
-    console.log('Dont care if all characters submitted actions, lets complete the round');
-    await this.processRound();
-
+    await this.retryNarration();
   }
 
-  private async processRound(): Promise<void> {
+  async retryNarration(): Promise<void> {
+    if (!this.pendingActions.size) return;
     const actions = Array.from(this.pendingActions.values());
     
     const prompt = `${generateActionPrompt(actions)}`;
-    console.log('prompt: ', prompt);
     const { text: narration } = await this.llmService.generateResponse('action', prompt);
-    console.log('narration: ', narration);
 
     await sendNarratorMessage(this.story.id, narration);
 
@@ -83,7 +70,6 @@ export class StorySessionManager {
     // Generate and send finale
     const finalePrompt = generateFinalePrompt(this.story);
     const { text: finale } = await this.llmService.generateResponse('finale', finalePrompt);
-    console.log('finale: ', finale);
 
     // Parse content as JSON if it contains both text and imageUrl
     let messageText = finale;

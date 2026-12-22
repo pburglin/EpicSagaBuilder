@@ -1,3 +1,4 @@
+import FallbackImage from './FallbackImage';
 import { useState } from 'react';
 import { Character } from '../types';
 
@@ -44,10 +45,8 @@ export default function StoryMessage({
       if (parsedContent.text && typeof parsedContent.text === 'string') {
         messageText = parsedContent.text;
         imageUrl = parsedContent.imageUrl || parsedContent.image_url || parsedContent.image;
-        console.log('Parsed message:', { messageText, imageUrl });
       }
-    } catch (error) {
-      console.error('Error parsing message content:', error);
+    } catch {
       // Fall back to using content as-is
       messageText = content;
     }
@@ -116,7 +115,7 @@ export default function StoryMessage({
         <div className="flex items-start gap-4">
           <div className="flex-shrink-0">
             {character ? (
-              <img
+              <FallbackImage
                 src={character.imageUrl || DEFAULT_CHARACTER_IMAGE}
                 alt={character.name}
                 className="w-12 h-12 rounded-full border-2 border-indigo-100 dark:border-indigo-900"
@@ -219,14 +218,11 @@ export default function StoryMessage({
            </p>
            {imageUrl && !areStoryImagesHidden && (
              <div className="mt-4">
-               <img
+               <FallbackImage
                  src={imageUrl}
                  alt="Generated story illustration"
                  className="rounded-lg shadow-md max-w-full h-auto"
-                 onError={(e) => {
-                   const img = e.target as HTMLImageElement;
-                   img.style.display = 'none';
-                 }}
+                 fallbackClassName="w-full aspect-video"
                />
              </div>
            )}

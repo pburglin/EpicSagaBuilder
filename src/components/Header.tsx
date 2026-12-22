@@ -1,3 +1,4 @@
+import FallbackImage from './FallbackImage';
 import { ScrollText, LogOut, Trophy, User } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
@@ -33,9 +34,9 @@ export default function Header() {
                 title={user.email}
               >
                 {user.avatarUrl ? (
-                  <img
+                  <FallbackImage
                     src={user.avatarUrl}
-                    alt={user.email}
+                    alt={user.email || 'Profile'}
                     className="w-8 h-8 rounded-full object-cover"
                   />
                 ) : (

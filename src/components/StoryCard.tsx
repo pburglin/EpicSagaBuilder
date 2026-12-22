@@ -1,3 +1,4 @@
+import FallbackImage from './FallbackImage';
 import { Link } from 'react-router-dom';
 import { Trophy } from 'lucide-react';
 import { Story } from '../types';
@@ -12,7 +13,7 @@ export default function StoryCard({ story }: StoryCardProps) {
   return (
     <Link to={`/stories/${story.id}`} className="block">
       <div className="bg-white rounded-lg shadow-md overflow-hidden hover:shadow-lg transition-shadow">
-        <img 
+        <FallbackImage
           src={story.imageUrl} 
           alt={story.title}
           className="w-full h-48 object-cover"
@@ -51,7 +52,7 @@ export default function StoryCard({ story }: StoryCardProps) {
               {story.characters
                 .filter(char => char.status === 'active')
                 .map((character) => (
-                <img
+                <FallbackImage
                   key={character.id}
                   src={character.imageUrl || DEFAULT_CHARACTER_IMAGE}
                   alt={character.name}

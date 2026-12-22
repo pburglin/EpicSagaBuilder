@@ -1,3 +1,4 @@
+import FallbackImage from '../components/FallbackImage';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -86,7 +87,6 @@ import { StoryPDF } from '../components/StoryPDF';
         try {
           const storyData = await loadStoryWithCharacters(id!);
           const storyMessages = await loadStoryMessages(id!);
-          console.log('Loaded story data:', storyData);
           setStory(storyData);
           setMessages(storyMessages);
         } catch (err) {
@@ -99,7 +99,6 @@ import { StoryPDF } from '../components/StoryPDF';
     
       async function handleJoinStory() {
         if (!story) {
-          console.log('No story:', story);
           return;
         }
         
@@ -108,23 +107,14 @@ import { StoryPDF } from '../components/StoryPDF';
           return;
         }
         
-        console.log('Starting join story process:', {
-          userId: user.id,
-          storyId: story.id,
-          storyTitle: story.title
-        });
         
         setJoiningStory(true);
         try {
-          console.log('Checking for existing character...');
           const existingCharacter = await getUserCharacterInStory(user.id, story.id);
-          console.log('Existing character result:', existingCharacter);
           
           if (existingCharacter) {
-            console.log('Character found, navigating to session:', existingCharacter);
             navigate(`/stories/${story.id}/session`);
           } else {
-            console.log('No character found, navigating to character creation');
             navigate(`/stories/${story.id}/create-character`);
           }
         } catch (err) {
@@ -241,7 +231,7 @@ import { StoryPDF } from '../components/StoryPDF';
           <main className="flex-grow container mx-auto px-4 py-8">
             <div className="max-w-4xl mx-auto">
               <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg overflow-hidden">
-                <img
+                <FallbackImage
                   src={story.imageUrl}
                   alt={story.title}
                   className="w-full h-64 object-cover"
@@ -371,7 +361,7 @@ import { StoryPDF } from '../components/StoryPDF';
                                  : 'bg-gray-50 dark:bg-gray-700/30'
                              }`}
                            >
-                             <img
+                             <FallbackImage
                                src={character.imageUrl || DEFAULT_CHARACTER_IMAGE}
                                alt={character.name}
                                className="w-12 h-12 rounded-full object-cover border dark:border-gray-600"

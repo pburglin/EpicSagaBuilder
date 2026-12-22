@@ -1,3 +1,4 @@
+import FallbackImage from '../components/FallbackImage';
 import { useState, useEffect } from 'react';
 import { Trophy, Users, Scroll } from 'lucide-react';
 import Header from '../components/Header';
@@ -43,7 +44,6 @@ export default function Leaderboard() {
           .order('current_authors', { ascending: false })
           .limit(10);
 
-          console.log('stories: ', stories);
 
         if (stories) {
           const storiesWithKarma = stories.map(story => ({
@@ -61,7 +61,6 @@ export default function Leaderboard() {
             }))
           })).sort((a, b) => b.totalKarma - a.totalKarma);
 
-          console.log('storiesWithKarma: ', storiesWithKarma);
 
           setTopStories(storiesWithKarma);
         }
@@ -144,7 +143,7 @@ export default function Leaderboard() {
                     <span className="text-2xl font-bold text-gray-400">
                       #{index + 1}
                     </span>
-                    <img
+                    <FallbackImage
                       src={story.image_url ?? undefined}
                       alt={story.title}
                       className="w-16 h-16 rounded-lg object-cover"
@@ -156,7 +155,7 @@ export default function Leaderboard() {
                       </p>
                       <div className="flex -space-x-2 mt-2">
                         {story.characters.slice(0, 5).map(char => (
-                          <img
+                          <FallbackImage
                             key={char.id}
                             src={char.imageUrl}
                             alt={char.name}
@@ -185,8 +184,9 @@ export default function Leaderboard() {
                     <span className="text-2xl font-bold text-gray-400">
                       #{index + 1}
                     </span>
-                    <img
+                    <FallbackImage
                       src={user.avatarUrl}
+                      alt={user.username}
                       className="w-16 h-16 rounded-lg object-cover"
                     />
                     <div className="flex-grow">
@@ -196,7 +196,7 @@ export default function Leaderboard() {
                       </p>
                       <div className="flex -space-x-2 mt-2">
                         {user.characters.slice(0, 5).map(char => (
-                          <img
+                          <FallbackImage
                             key={char.id}
                             src={char.imageUrl}
                             alt={char.name}

@@ -1,3 +1,4 @@
+import { NarrationError } from '../lib/llm';
 import { useState, useEffect, useRef } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -26,6 +27,18 @@ export default function StorySession() {
   const [character, setCharacter] = useState<Character | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
+  const [retryPending, setRetryPending] = useState(false);
+  const [retryAt, setRetryAt] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (!remaining) setRetryAt(0);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [retryAt]);
   const [error, setError] = useState('');
   const [isActionEnabled, setIsActionEnabled] = useState(true);
   const sessionManagerRef = useRef<StorySessionManager | null>(null);
@@ -146,7 +159,7 @@ export default function StorySession() {
         subscriptionRef.current = subscribeToStoryMessages(
           id!,
           (newMessage) => {
-            console.log('Received new message:', newMessage);
+
             //console.log('newMessage.characterId:', newMessage.characterId); // Corrected casing
 
             setMessages(prev => {
@@ -199,27 +212,22 @@ export default function StorySession() {
     initialize();
   }, [id, user]);
 
-  async function handleSendMessage(content: string) {
-    if (!story || !character || !user) return;
-    if (!sessionManagerRef.current) return;
-
+  async function handleSendMessage(content?: string) {
+    const manager = sessionManagerRef.current;
+    if (!story || !character || !manager || !isActionEnabled || retryAt > Date.now()) return;
+    setError('');
     setIsActionEnabled(false);
-
     try {
-      await sessionManagerRef.current.submitAction(character, content);
-
-      // Only re-enable if waiting for this character's next action
-      if (sessionManagerRef.current.isWaitingForAction(character.id)) {
-        setIsActionEnabled(true);
-      }
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Failed to send message';
-      // Check if it's a rate limit error (429)
-      if (error instanceof Error && errorMessage.includes('429')) {
-        setError('429');
-      } else {
-        setError(errorMessage);
-      }
+      if (retryPending) await manager.retryNarration();
+      else if (content) await manager.submitAction(character, content);
+      setRetryPending(false);
+    } catch (err) {
+      setRetryPending(err instanceof NarrationError);
+      const deadline = err instanceof NarrationError ? err.retryAt : 0;
+      setRetryAt(deadline);
+      setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+      setError(err instanceof Error ? err.message : 'Failed to send message');
+    } finally {
       setIsActionEnabled(true);
     }
   }
@@ -303,6 +311,10 @@ export default function StorySession() {
         // Re-initialize session manager
         if (sessionManagerRef.current) {
           await sessionManagerRef.current.initialize();
+          setRetryPending(false);
+          setSecondsLeft(0);
+          setRetryAt(0);
+          setError('');
         }
       } catch (error) {
         setError(error instanceof Error ? error.message : 'Failed to restart story');
@@ -442,14 +454,25 @@ export default function StorySession() {
               </div>
             </div>
 
+            {error && (
+              <div role="alert" className="rounded-lg bg-red-50 p-4 text-red-900">
+                {error}
+                {retryPending && (
+                  <button className="ml-3 font-semibold underline" disabled={!isActionEnabled || secondsLeft > 0}
+                    onClick={() => handleSendMessage()}>
+                    {secondsLeft ? `Retry in ${secondsLeft}s` : 'Retry narration'}
+                  </button>
+                )}
+              </div>
+            )}
             <StoryConsole
               story={story}
               onSendMessage={handleSendMessage}
               character={character}
               onLeaveStory={handleLeaveStory}
               onCompleteStory={handleCompleteStory}
-              isEnabled={isActionEnabled && story.status === 'active'}
-              hasError={!!error}
+              isEnabled={isActionEnabled && !retryPending && story.status === 'active'}
+              paused={retryPending && isActionEnabled}
             />
             </div>
 

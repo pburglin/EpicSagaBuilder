@@ -1,3 +1,4 @@
+import FallbackImage from '../components/FallbackImage';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
@@ -64,9 +65,7 @@ export default function CreateCharacter() {
       const storyData = await loadStoryWithCharacters(id);
       setStory(storyData);
 
-      console.log('storyData: ', storyData);
       if (storyData && storyData.characterRaces.length === 1) {
-        console.log('TAG');
         setFormData((prevData) => ({
           ...prevData,
           race: storyData.characterRaces[0],
@@ -74,7 +73,6 @@ export default function CreateCharacter() {
       }
 
       if (storyData && storyData.characterClasses.length === 1) {
-        console.log('TAG');
         setFormData((prevData) => ({
           ...prevData,
           class: storyData.characterClasses[0],
@@ -147,7 +145,7 @@ export default function CreateCharacter() {
       <main className="flex-grow container mx-auto px-4 py-8">
         <div className="max-w-4xl mx-auto">
           <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg overflow-hidden">
-            <img
+            <FallbackImage
               src={story.imageUrl}
               alt={story.title}
               className="w-full h-64 object-cover"

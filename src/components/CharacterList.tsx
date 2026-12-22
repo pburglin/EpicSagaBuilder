@@ -1,3 +1,4 @@
+import FallbackImage from './FallbackImage';
 import { Character } from '../types';
 import { Crown } from 'lucide-react';
 
@@ -26,7 +27,7 @@ export default function CharacterList({ characters, currentUserId }: CharacterLi
                 : 'bg-gray-50 dark:bg-gray-700/30'
             }`}
           >
-            <img
+            <FallbackImage
               src={character.imageUrl || DEFAULT_CHARACTER_IMAGE}
               alt={character.name}
               className="w-10 h-10 rounded-full border dark:border-gray-600"
