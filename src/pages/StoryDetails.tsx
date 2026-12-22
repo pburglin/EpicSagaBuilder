@@ -1,494 +1,506 @@
-import FallbackImage from '../components/FallbackImage';
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  Copy,
+  Archive,
+  RotateCcw,
+  Lock,
+  Users,
+  Vote,
+  KeyRound,
+  UserPlus,
+} from 'lucide-react';
+import { Layout } from '../components/Layout';
+import { StoryCover } from '../components/StoryCover';
+import { FallbackImage } from '../components/FallbackImage';
+import { api, ApiError } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import type { Character, Story, StoryInvite } from '../types';
 
-const DEFAULT_CHARACTER_IMAGE = import.meta.env.VITE_DEFAULT_CHARACTER_IMAGE;
-import AuthModal from '../components/AuthModal';
-import { BlobProvider } from '@react-pdf/renderer';
-import { StoryPDF } from '../components/StoryPDF';
-    import { loadStoryWithCharacters, loadStoryMessages } from '../lib/story-service';
-    import { getProfile } from '../lib/user-service';
-    import { getUserCharacterInStory } from '../lib/character-service';
-    import Header from '../components/Header';
-    import Footer from '../components/Footer';
-    import StoryMessage from '../components/StoryMessage';
-    import type { Story, Message } from '../types';
-    import { supabase } from '../lib/supabase';
-    import { stopSpeech, speakText } from '../lib/speech';
-    
-    const imageStyles = [
-      { value: 'anime style', name: 'Anime Style', description: 'Inspired by Japanese animation, this style features expressive characters, vibrant colors, and dramatic shading.' },
-      { value: 'Studio Ghibli style', name: 'Ghibliesque Style', description: 'Known for its soft color palettes, lush backgrounds, and whimsical storytelling elements.' },
-      { value: 'Disney style', name: 'WalterMouse Animation Style', description: 'Clean lines, exaggerated expressions, and bright, vibrant colors make this style instantly recognizable.' },
-      { value: 'realist style', name: 'Real', description: 'Strives to replicate real-world details with accurate lighting, shadows, and proportions.' },
-      { value: 'minimalism style', name: 'Minimalism', description: 'Uses clean lines, limited color palettes, and negative space to create sleek and modern visuals.' },
-    ];
+export default function StoryDetails() {
+  const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { user, openAuthModal } = useAuth();
 
-    export default function StoryDetails() {
-      const { id } = useParams();
-      const navigate = useNavigate();
-      const { user } = useAuth();
-      const [story, setStory] = useState<Story | null>(null);
-      const [messages, setMessages] = useState<Message[]>([]);
-      const [loading, setLoading] = useState(true);
-      const [error, setError] = useState('');
-      const [joiningStory, setJoiningStory] = useState(false);
-      const [showPlayerCharacters, setShowPlayerCharacters] = useState(false);
-      const [cloning, setCloning] = useState(false);
-      const [isPlaying, setIsPlaying] = useState(false);
-      const [showAuthModal, setShowAuthModal] = useState(false);
-      const [showMechanics, setShowMechanics] = useState(false);
-      const [showMainQuest, setShowMainQuest] = useState(false);
-      const [showStartingScene, setShowStartingScene] = useState(false);
-    
-      const [authors, setAuthors] = useState<Array<{id: string; username: string; avatarUrl?: string}>>([]);
-    
-      useEffect(() => {
-        const loadAuthors = async () => {
-          if (!story) return;
-          
-          const userIds = Array.from(new Set(
-            story.characters
-              .filter(char => ['active', 'archived'].includes(char.status))
-              .map(char => char.userId)
-          ));
-    
-          const loadedAuthors = await Promise.all(userIds.map(async userId => {
-            try {
-              const profile = await getProfile(userId);
-              return {
-                id: userId,
-                username: profile?.username || 'Unknown',
-                avatarUrl: profile?.avatarUrl || undefined
-              };
-            } catch (error) {
-              console.error('Error loading profile for user', userId, error);
-              return {
-                id: userId,
-                username: 'Unknown',
-                avatarUrl: undefined
-              };
-            }
-          }));
-    
-          setAuthors(loadedAuthors);
-        };
-    
-        loadAuthors();
-      }, [story]);
-    
-      useEffect(() => {
-        if (!id) return;
-        loadStoryData();
-      }, [id]);
-    
-      async function loadStoryData() {
-        try {
-          const storyData = await loadStoryWithCharacters(id!);
-          const storyMessages = await loadStoryMessages(id!);
-          setStory(storyData);
-          setMessages(storyMessages);
-        } catch (err) {
-          console.error('Error loading story:', err);
-          setError(err instanceof Error ? err.message : 'Failed to load story');
-        } finally {
-          setLoading(false);
-        }
+  const inviteFromUrl = searchParams.get('invite');
+  const [story, setStory] = useState<Story | null>(null);
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [invites, setInvites] = useState<StoryInvite[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [privateLocked, setPrivateLocked] = useState(false);
+  const [inviteInput, setInviteInput] = useState(inviteFromUrl || '');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    setError(null);
+    setPrivateLocked(false);
+    try {
+      const res = await api.getStory(id, inviteFromUrl);
+      setStory(res.story);
+      setCharacters(res.characters);
+      setInvites(res.invites);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && err.code === 'PRIVATE_STORY') {
+        setPrivateLocked(true);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load story');
       }
-    
-      async function handleJoinStory() {
-        if (!story) {
-          return;
-        }
-        
-        if (!user) {
-          setShowAuthModal(true);
-          return;
-        }
-        
-        
-        setJoiningStory(true);
-        try {
-          const existingCharacter = await getUserCharacterInStory(user.id, story.id);
-          
-          if (existingCharacter) {
-            navigate(`/stories/${story.id}/session`);
-          } else {
-            navigate(`/stories/${story.id}/create-character`);
-          }
-        } catch (err) {
-          console.error('Error in join story process:', err);
-          setError('Failed to check character status');
-        } finally {
-          setJoiningStory(false);
-        }
+    } finally {
+      setLoading(false);
+    }
+  }, [id, inviteFromUrl]);
+
+  useEffect(() => {
+    void load();
+  }, [load, user]);
+
+  const handleUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!id) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.unlockStory(id, inviteInput.trim());
+      setNotice('Invitation accepted. Opening the chronicle…');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid invite code');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleHostAction = async (action: 'start' | 'complete' | 'clone' | 'archive' | 'restart' | 'invite') => {
+    if (!id) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (action === 'start') {
+        const res = await api.startStory(id);
+        setStory(res.story);
+        setNotice('Story is now active.');
+      } else if (action === 'complete') {
+        const res = await api.completeStory(id);
+        setStory(res.story);
+        setNotice('Finale written. This story is now a read-only finished book.');
+      } else if (action === 'clone') {
+        const res = await api.cloneStory(id);
+        navigate(`/stories/${res.story.id}`);
+        return;
+      } else if (action === 'archive') {
+        const res = await api.archiveStory(id);
+        setStory(res.story);
+        setNotice('Story moved to the archive.');
+      } else if (action === 'restart') {
+        const res = await api.restartStory(id);
+        setStory(res.story);
+        setConfirmRestart(false);
+        setNotice('Story restarted with the original setup and cast preserved.');
+      } else if (action === 'invite') {
+        const res = await api.createInvite(id);
+        setInvites((prev) => [...prev, res.invite]);
+        setNotice(`Invite code created: ${res.invite.code}`);
       }
-    
-      async function handlePlayStory() {
-        if (!story || !messages.length) return;
-        
-        if (isPlaying) {
-          stopSpeech();
-          setIsPlaying(false);
-          return;
-        }
-    
-        try {
-          const fullText = messages
-            .filter(message => showPlayerCharacters || message.type === 'narrator')
-            .map(message => {
-              if (message.type === 'narrator') {
-                return message.content;
-              }
-              const character = story.characters.find(c => c.id === message.characterId);
-              return `${character?.name}: ${message.content}`;
-            })
-            .join('\n\n');
-          
-          setIsPlaying(true);
-          const utterance = new SpeechSynthesisUtterance(fullText);
-          utterance.onend = () => {
-            setIsPlaying(false);
-          };
-          
-          utterance.onerror = () => {
-            setIsPlaying(false);
-          };
-          
-          speakText(fullText);
-        } catch (err) {
-          console.error('Error playing story:', err);
-          setIsPlaying(false);
-        }
-      }
-    
-      async function handleCloneStory() {
-        if (!user || !story) return;
-    
-        setCloning(true);
-        try {
-          const { data, error } = await supabase
-            .from('stories')
-            .insert({
-              title: `${story.title} (Cloned)`,
-              description: story.description,
-              max_authors: story.maxAuthors,
-              image_url: story.imageUrl,
-              starting_scene: story.startingScene,
-              main_quest: story.mainQuest,
-              character_classes: story.characterClasses,
-              character_races: story.characterRaces,
-              cloned_from: story.id
-            })
-            .select()
-            .single();
-    
-          if (error || !data) {
-            console.error('Error cloning story:', error);
-            setError('Failed to clone story');
-            return;
-          }
-    
-          navigate(`/stories/${data.id}`);
-        } catch (err) {
-          console.error('Error cloning story:', err);
-          setError('Failed to clone story');
-        } finally {
-          setCloning(false);
-        }
-      }
-    
-      if (loading) {
-        return (
-          <div className="min-h-screen flex flex-col">
-            <Header />
-            <main className="flex-grow flex items-center justify-center">
-              <div className="text-gray-600">Loading story details...</div>
-            </main>
-            <Footer />
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Action failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVote = async () => {
+    if (!id) return;
+    if (!user) {
+      openAuthModal();
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.voteComplete(id);
+      setStory(res.story);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to record vote');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <Layout>
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
+          <div className="h-64 rounded-md bg-ivory-200 border border-ivory-300 animate-pulse" />
+        </div>
+      </Layout>
+    );
+  }
+
+  if (privateLocked) {
+    return (
+      <Layout>
+        <div className="max-w-md mx-auto px-4 sm:px-6 py-16">
+          <div className="bg-ivory-50 border border-ivory-300 rounded-md p-6 sm:p-8 space-y-4 text-center">
+            <div className="mx-auto w-12 h-12 rounded-full bg-forest-900 text-copper-400 flex items-center justify-center">
+              <Lock className="h-5 w-5" />
+            </div>
+            <h1 className="font-editorial text-2xl font-semibold text-forest-900">
+              Private Chronicle
+            </h1>
+            <p className="text-sm text-ink-600 leading-relaxed">
+              This story requires an invitation code to read or take a seat.
+              {!user && ' Sign in first so your access is saved to your local account.'}
+            </p>
+            {error && (
+              <div role="alert" className="text-sm text-red-900 bg-red-50 border border-red-200 rounded px-3 py-2 text-left">
+                {error}
+              </div>
+            )}
+            <form onSubmit={(e) => void handleUnlock(e)} className="space-y-3 text-left">
+              <label htmlFor="invite-code" className="block text-xs font-medium text-ink-700 uppercase tracking-wider">
+                Invitation Code
+              </label>
+              <input
+                id="invite-code"
+                type="text"
+                value={inviteInput}
+                onChange={(e) => setInviteInput(e.target.value)}
+                placeholder="e.g. SALTVAULT-26"
+                required
+                className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm tracking-wider uppercase"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-2.5 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <KeyRound className="h-4 w-4 text-copper-400" />
+                Unlock story
+              </button>
+            </form>
+            {!user && (
+              <button
+                type="button"
+                onClick={openAuthModal}
+                className="text-sm text-copper-700 underline underline-offset-4"
+              >
+                Sign in with a demo account
+              </button>
+            )}
+            <div>
+              <Link to="/stories" className="text-xs text-ink-500 hover:text-ink-900">
+                Back to shelf
+              </Link>
+            </div>
           </div>
-        );
-      }
-    
-      if (error || !story) {
-        return (
-          <div className="min-h-screen flex flex-col">
-            <Header />
-            <main className="flex-grow flex items-center justify-center">
-              <div className="text-red-600">{error || 'Story not found'}</div>
-            </main>
-            <Footer />
+        </div>
+      </Layout>
+    );
+  }
+
+  if (!story) {
+    return (
+      <Layout>
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center space-y-4">
+          <h1 className="font-editorial text-2xl text-forest-900">Story unavailable</h1>
+          <p className="text-sm text-ink-600">{error || 'This chronicle could not be found.'}</p>
+          <Link to="/stories" className="inline-block text-sm text-copper-700 underline underline-offset-4">
+            Return to shelf
+          </Link>
+        </div>
+      </Layout>
+    );
+  }
+
+  const isFull = characters.length >= story.maxPlayers;
+  const isClosed = story.status === 'completed' || story.status === 'archived';
+  const myVote = Boolean(user && story.completionVotes.includes(user.id));
+
+  return (
+    <Layout>
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+        <Link to="/stories" className="inline-flex items-center gap-1.5 text-sm text-ink-600 hover:text-forest-900">
+          <ArrowLeft className="h-4 w-4" /> Back to shelf
+        </Link>
+
+        {error && (
+          <div role="alert" className="p-3.5 rounded border border-red-200 bg-red-50 text-sm text-red-900">
+            {error}
           </div>
-        );
-      }
+        )}
+        {notice && (
+          <div role="status" className="p-3.5 rounded border border-forest-600/30 bg-forest-100 text-sm text-forest-900">
+            {notice}
+          </div>
+        )}
 
-      const selectedImageStyle = imageStyles.find(style => style.value === story.image_style);
-    
-      return (
-        <div className="min-h-screen flex flex-col">
-          <Header />
-          <main className="flex-grow container mx-auto px-4 py-8">
-            <div className="max-w-4xl mx-auto">
-              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg overflow-hidden">
-                <FallbackImage
-                  src={story.imageUrl}
-                  alt={story.title}
-                  className="w-full h-64 object-cover"
-                />
-                <div className="p-8">
-                  <div className="flex items-center justify-between mb-6">
-                    <h1 className="text-3xl font-bold dark:text-gray-100">{story.title}</h1>
-                    <div className="flex items-center gap-2">
-                      {story.cloned_from && (
-                        <span className="px-4 py-2 rounded-full text-sm font-medium bg-gray-200 text-gray-800">
-                          cloned
-                        </span>
-                      )}
-                      {story.is_private && (
-                      <span className="px-4 py-2 text-sm font-medium bg-purple-100 text-purple-800 rounded-full">
-                        Private
-                      </span>
-                      )}
-                      <span className={`px-4 py-2 rounded-full text-sm font-medium ${
-                        story.status === 'active'
-                          ? 'bg-green-100 text-green-800'
-                          : 'bg-gray-100 text-gray-800'
-                      }`}>
-                        {story.status}
-                      </span>
-                    </div>
-                  </div>
-
-                  <p className="text-gray-600 dark:text-gray-400 mb-6">{story.description}</p>
-
-                  {selectedImageStyle && (
-                    <div className="mb-6">
-                      <h2 className="text-xl font-semibold mb-2 dark:text-gray-100">Image Style: {selectedImageStyle.name}</h2>
-                      <p className="text-gray-600 dark:text-gray-400">{selectedImageStyle.description}</p>
-                    </div>
+        <div className="bg-ivory-50 border border-ivory-300 rounded-md overflow-hidden">
+          <div className="grid grid-cols-1 md:grid-cols-12">
+            <div className="md:col-span-5">
+              <StoryCover title={story.title} theme={story.theme} variant={story.coverVariant} className="w-full h-56 md:h-full min-h-[240px]" />
+            </div>
+            <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-5">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 text-xs mb-2">
+                  <span className="px-2 py-0.5 rounded bg-forest-100 text-forest-900 font-medium capitalize">
+                    {story.status}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-copper-100 text-copper-700 font-medium">
+                    {story.tone}
+                  </span>
+                  {story.isPrivate && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-forest-900 text-ivory-100">
+                      <Lock className="h-3 w-3 text-copper-400" /> Private
+                    </span>
                   )}
+                  <span className="text-ink-500">Hosted by {story.hostName}</span>
+                </div>
+                <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-ink-900 mb-3">
+                  {story.title}
+                </h1>
+                <p className="text-sm text-ink-700 leading-relaxed mb-4">{story.premise}</p>
+                <div className="border-l-2 border-copper-500 pl-3.5 py-0.5">
+                  <p className="text-xs uppercase tracking-wider text-copper-700 font-medium">Main Quest</p>
+                  <p className="font-editorial text-base text-ink-900 mt-0.5">{story.mainQuest}</p>
+                </div>
+              </div>
 
-                  {story.storyMechanics && (
-                    <div className="grid grid-cols-1 gap-8 mb-8">
-                      <div>
-                        <h2
-                          className="text-xl font-semibold mb-4 dark:text-gray-100 cursor-pointer"
-                          onClick={() => setShowMechanics(!showMechanics)}
-                        >
-                          Story Mechanics {showMechanics ? '▲' : '▼'}
-                        </h2>
-                        {showMechanics && (
-                          <p className="text-gray-600 dark:text-gray-400">{story.storyMechanics}</p>
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                {story.isJoined || isClosed ? (
+                  <Link
+                    to={`/stories/${story.id}/session`}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium transition-colors"
+                  >
+                    <BookOpen className="h-4 w-4 text-copper-400" />
+                    {isClosed ? 'Read finished book' : 'Enter reading view'}
+                  </Link>
+                ) : !isFull ? (
+                  <Link
+                    to={`/stories/${story.id}/create-character`}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-copper-500 hover:bg-copper-600 text-ivory-50 text-sm font-medium transition-colors"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Take a seat ({characters.length}/{story.maxPlayers})
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-2 px-4 py-2 rounded bg-ivory-200 border border-ivory-300 text-sm text-ink-600">
+                    Table is full ({characters.length}/{story.maxPlayers})
+                  </span>
+                )}
+                {!story.isJoined && !isClosed && (
+                  <Link
+                    to={`/stories/${story.id}/session`}
+                    className="text-sm text-forest-800 hover:text-copper-700 font-medium underline underline-offset-4"
+                  >
+                    Read so far
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Cast & Table Notes */}
+          <div className="lg:col-span-2 space-y-6">
+            <section className="bg-ivory-50 border border-ivory-300 rounded-md p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="font-editorial text-xl font-semibold text-forest-900 flex items-center gap-2">
+                  <Users className="h-4 w-4 text-copper-600" /> Cast ({characters.length}/{story.maxPlayers})
+                </h2>
+                <span className="text-xs text-ink-500">Round {story.round}</span>
+              </div>
+              {characters.length === 0 ? (
+                <p className="text-sm text-ink-500 italic">No authors have seated a character yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {characters.map((char) => (
+                    <div key={char.id} className="p-3 rounded border border-ivory-200 bg-ivory-100/70 flex items-start gap-3">
+                      <FallbackImage
+                        src={char.portraitUrl}
+                        alt={char.name}
+                        seed={char.portraitSeed}
+                        className="w-10 h-10 rounded-full"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm text-ink-900 truncate">{char.name}</p>
+                        <p className="text-xs text-copper-700">
+                          {char.ancestry} {char.roleClass}
+                        </p>
+                        {char.motivation && (
+                          <p className="text-xs text-ink-600 mt-1 line-clamp-2">{char.motivation}</p>
                         )}
                       </div>
                     </div>
-                  )}
-    
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
-                    <div>
-                      <h2 className="text-xl font-semibold mb-4 dark:text-gray-100 cursor-pointer" onClick={() => setShowMainQuest(!showMainQuest)}>
-                        Main Quest {showMainQuest ? '▲' : '▼'}
-                      </h2>
-                      {showMainQuest && (
-                        <p className="text-gray-600 dark:text-gray-400">{story.mainQuest}</p>
-                      )}
-                    </div>
-                    <div>
-                      <h2 className="text-xl font-semibold mb-4 dark:text-gray-100 cursor-pointer" onClick={() => setShowStartingScene(!showStartingScene)}>
-                        Starting Scene {showStartingScene ? '▲' : '▼'}
-                      </h2>
-                      {showStartingScene && (
-                        <p className="text-gray-600 dark:text-gray-400">{story.startingScene}</p>
-                      )}
-                    </div>
-                  </div>
-    
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-8">
-                    <div>
-                      <h2 className="text-xl font-semibold mb-4 dark:text-gray-100">Available Classes</h2>
-                      <div className="flex flex-wrap gap-2">
-                        {(story.characterClasses || []).map((className) => (
-                          <span
-                            key={className}
-                            className="px-3 py-1 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 rounded-full text-sm"
-                          >
-                            {className}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <div>
-                      <h2 className="text-xl font-semibold mb-4 dark:text-gray-100">Available Races</h2>
-                      <div className="flex flex-wrap gap-2">
-                        {(story.characterRaces || []).map((race) => (
-                          <span
-                            key={race}
-                            className="px-3 py-1 bg-purple-100 dark:bg-purple-900/50 text-purple-800 dark:text-purple-200 rounded-full text-sm"
-                          >
-                            {race}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-    
-                  <div className="mb-8">
- <h2 className="text-xl font-semibold mb-4 dark:text-gray-100">
-   {story.status === 'completed' ? 'Story Characters' : 'Current Characters'}&nbsp;
-   <span className="px-4 py-2 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
-     {story.currentAuthors}/{story.maxAuthors}
-   </span>
- </h2>
-                     {story.characters.filter(char =>
-                       story.status === 'completed' ? true : char.status === 'active'
-                     ).length === 0 ? (
-                       <p className="text-gray-500 dark:text-gray-400">
-                         {story.status === 'completed'
-                           ? 'No characters participated in this story.'
-                           : 'No characters yet. Be the first to join!'}
-                       </p>
-                     ) : (
-                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                         {story.characters
-                           .filter(char => story.status === 'completed' ? true : char.status === 'active')
-                           .map((character) => (
-                           <div
-                             key={character.id}
-                             className={`flex items-center space-x-3 p-3 rounded-lg ${
-                               character.status === 'archived'
-                                 ? 'bg-gray-100 dark:bg-gray-700/50'
-                                 : 'bg-gray-50 dark:bg-gray-700/30'
-                             }`}
-                           >
-                             <FallbackImage
-                               src={character.imageUrl || DEFAULT_CHARACTER_IMAGE}
-                               alt={character.name}
-                               className="w-12 h-12 rounded-full object-cover border dark:border-gray-600"
-                             />
-                             <div>
-                               <h3 className="font-medium dark:text-gray-100">{character.name}</h3>
-                               <p className="text-sm text-gray-600 dark:text-gray-400">
-                                 {character.race} {character.class}
-                                 {character.status === 'archived' && ' (Archived)'}
-                               </p>
-                             </div>
-                           </div>
-                         ))}
-                       </div>
-                     )}
-                   </div>
-    
-                   {story.status === 'active' && (story.currentAuthors < story.maxAuthors || (user && story.characters.some(char => char.userId === user.id))) && (
-                     <button
-                       onClick={handleJoinStory}
-                       disabled={joiningStory}
-                       className="w-full bg-indigo-600 dark:bg-indigo-700 text-white py-3 px-4 rounded-md hover:bg-indigo-700 dark:hover:bg-indigo-800 disabled:opacity-50"
-                     >
-                       {joiningStory ? 'Processing...' :
-                        !user ? 'Sign In to Join Story' :
-                        story.characters.some(char => char.userId === user.id)
-                          ? 'Continue Story'
-                          : 'Join Story'}
-                     </button>
-                   )}
-                   {user && !story.cloned_from && (
-                     <button
-                       onClick={handleCloneStory}
-                       disabled={cloning}
-                       className="w-full bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 py-3 px-4 rounded-md hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50 mt-4"
-                     >
-                       {cloning ? 'Cloning...' : 'Clone Story'}
-                     </button>
-                   )}
-                   {story.status === 'completed' && (
-                     <>
-                       <button
-                         onClick={handlePlayStory}
-                         className="w-full bg-indigo-600 dark:bg-indigo-700 text-white py-3 px-4 rounded-md hover:bg-indigo-700 dark:hover:bg-indigo-800 disabled:opacity-50 mt-4"
-                       >
-                         {isPlaying ? 'Playing...' : 'Play Story'}
-                       </button>
-                       <BlobProvider document={
-                         <StoryPDF
-                           story={story}
-                           messages={messages}
-                           authors={authors}
-                           showPlayerCharacters={showPlayerCharacters}
-                         />
-                       }>
-                         {({ blob, loading }) => (
-                           <button
-                             onClick={() => {
-                               if (blob) {
-                                 const url = URL.createObjectURL(blob);
-                                 const link = document.createElement('a');
-                                 link.href = url;
-                                 link.download = `${story.title.replace(/[^a-z0-9]/gi, '_')}.pdf`;
-                                 link.click();
-                                 URL.revokeObjectURL(url);
-                               }
-                             }}
-                             className="w-full bg-green-600 dark:bg-green-700 text-white py-3 px-4 rounded-md hover:bg-green-700 dark:hover:bg-green-800 disabled:opacity-50 mt-4"
-                             disabled={loading}
-                           >
-                             {loading ? 'Preparing PDF...' : 'Export to PDF'}
-                           </button>
-                         )}
-                       </BlobProvider>
-                     </>
-                   )}
+                  ))}
+                </div>
+              )}
+            </section>
 
-                 </div>
-                 
-                 {/* Story Messages - Only shown for completed stories */}
-                 {story.status === 'completed' && (
-                   <div className="mt-8 bg-white dark:bg-gray-800 rounded-lg shadow-lg overflow-hidden">
-                     <div className="p-6 border-b">
-                       <div className="flex items-center justify-between">
-                         <div>
-                           <h2 className="text-xl font-semibold dark:text-gray-100">Story Chronicle</h2>
-                           <p className="text-gray-600 dark:text-gray-400 mt-2">
-                             The complete tale of this epic adventure, from beginning to end.
-                           </p>
-                         </div>
-                         <label className="flex items-center space-x-2">
-                           <input
-                             type="checkbox"
-                             checked={showPlayerCharacters}
-                             onChange={(e) => setShowPlayerCharacters(e.target.checked)}
-                             className="rounded text-indigo-600 focus:ring-indigo-500"
-                           />
-                           <span className="text-sm text-gray-600 dark:text-gray-400">
-                             Show Character Actions
-                           </span>
-                         </label>
-                       </div>
-                     </div>
-                     <div className="divide-y">
-                       {messages
-                         .filter(message => showPlayerCharacters || message.type === 'narrator')
-                         .map((message, index) => (
-                         <StoryMessage
-                           key={message.id}
-                           content={message.content}
-                           type={message.type}
-                           character={message.characterId ? story.characters.find(c => c.id === message.characterId) : undefined}
-                           timestamp={message.createdAt}
-                           messageIndex={message.type === 'narrator' ? index + 1 : undefined}
-                         />
-                       ))}
-                     </div>
-                   </div>
-                 )}
-               </div>
-             </div>
-           </main>
-           <Footer />
-           <AuthModal
-             isOpen={showAuthModal}
-             onClose={() => setShowAuthModal(false)}
-           />
-         </div>
-       );
-     }
+            <section className="bg-ivory-50 border border-ivory-300 rounded-md p-6 space-y-3">
+              <h2 className="font-editorial text-xl font-semibold text-forest-900">World &amp; Table Notes</h2>
+              {story.storyMechanics && (
+                <p className="text-sm text-ink-700 leading-relaxed">{story.storyMechanics}</p>
+              )}
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-ivory-200">
+                <div>
+                  <dt className="uppercase tracking-wider text-ink-500">Visual Style</dt>
+                  <dd className="text-ink-800 font-medium mt-0.5">{story.imageStyle}</dd>
+                </div>
+                <div>
+                  <dt className="uppercase tracking-wider text-ink-500">Allowed Classes</dt>
+                  <dd className="text-ink-800 mt-0.5">{story.allowedClasses.join(', ')}</dd>
+                </div>
+                <div>
+                  <dt className="uppercase tracking-wider text-ink-500">Allowed Ancestries</dt>
+                  <dd className="text-ink-800 mt-0.5">{story.allowedAncestries.join(', ')}</dd>
+                </div>
+                <div>
+                  <dt className="uppercase tracking-wider text-ink-500">Activity</dt>
+                  <dd className="text-ink-800 mt-0.5">{story.messageCount} entries recorded</dd>
+                </div>
+              </dl>
+            </section>
+          </div>
+
+          {/* Participation & Host Controls */}
+          <div className="space-y-4">
+            {!isClosed && (story.isJoined || story.isHost) && (
+              <section className="bg-ivory-50 border border-ivory-300 rounded-md p-5 space-y-3">
+                <h2 className="font-editorial text-lg font-semibold text-forest-900 flex items-center gap-2">
+                  <Vote className="h-4 w-4 text-copper-600" /> Completion Vote
+                </h2>
+                <p className="text-xs text-ink-600">
+                  {story.completionVotes.length} vote{story.completionVotes.length === 1 ? '' : 's'} cast. The host finalizes the ending.
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleVote()}
+                  className={`w-full py-2 rounded text-sm font-medium border transition-colors ${
+                    myVote
+                      ? 'bg-copper-100 border-copper-500 text-copper-700'
+                      : 'bg-white border-ivory-400 text-ink-800 hover:border-forest-700'
+                  }`}
+                >
+                  {myVote ? 'Withdraw completion vote' : 'Vote to conclude story'}
+                </button>
+              </section>
+            )}
+
+            {story.isHost && (
+              <section className="bg-ivory-50 border border-forest-700/30 rounded-md p-5 space-y-3">
+                <h2 className="font-editorial text-lg font-semibold text-forest-900">Host Controls</h2>
+                <div className="space-y-2">
+                  {story.status === 'open' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleHostAction('start')}
+                      className="w-full py-2 px-3 rounded border border-ivory-400 bg-white hover:border-forest-700 text-sm text-left flex items-center gap-2"
+                    >
+                      <BookOpen className="h-4 w-4 text-forest-700" /> Mark story active
+                    </button>
+                  )}
+                  {!isClosed && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleHostAction('complete')}
+                      className="w-full py-2 px-3 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm text-left flex items-center gap-2"
+                    >
+                      <CheckCircle2 className="h-4 w-4 text-copper-400" /> Complete with finale
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleHostAction('clone')}
+                    className="w-full py-2 px-3 rounded border border-ivory-400 bg-white hover:border-forest-700 text-sm text-left flex items-center gap-2"
+                  >
+                    <Copy className="h-4 w-4 text-forest-700" /> Clone for fresh cast
+                  </button>
+                  {story.status !== 'archived' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleHostAction('archive')}
+                      className="w-full py-2 px-3 rounded border border-ivory-400 bg-white hover:border-forest-700 text-sm text-left flex items-center gap-2"
+                    >
+                      <Archive className="h-4 w-4 text-ink-600" /> Archive story
+                    </button>
+                  )}
+                  {!confirmRestart ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmRestart(true)}
+                      className="w-full py-2 px-3 rounded border border-red-200 bg-red-50/70 hover:bg-red-50 text-red-900 text-sm text-left flex items-center gap-2"
+                    >
+                      <RotateCcw className="h-4 w-4" /> Restart story…
+                    </button>
+                  ) : (
+                    <div className="p-3 rounded border border-red-300 bg-red-50 space-y-2 text-xs text-red-900">
+                      <p>Reset transcript to the opening scene while preserving setup and cast?</p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleHostAction('restart')}
+                          className="flex-1 py-1.5 rounded bg-red-800 text-white font-medium"
+                        >
+                          Confirm restart
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRestart(false)}
+                          className="flex-1 py-1.5 rounded border border-red-300 bg-white"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {story.isPrivate && (
+                  <div className="pt-3 border-t border-ivory-300 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium uppercase tracking-wider text-ink-500">Invites</span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleHostAction('invite')}
+                        className="text-xs text-copper-700 font-medium hover:underline"
+                      >
+                        + New code
+                      </button>
+                    </div>
+                    {invites.map((inv) => (
+                      <div key={inv.id} className="text-xs bg-white border border-ivory-300 rounded px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <code className="font-mono text-forest-900">{inv.code}</code>
+                        <span className="text-ink-500">
+                          {inv.uses}/{inv.maxUses}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+        </div>
+      </div>
+    </Layout>
+  );
+}

@@ -1,431 +1,711 @@
-import { NarrationError } from '../lib/llm';
-import { useState, useEffect, useRef } from 'react';
-import { Navigate, useParams, useNavigate } from 'react-router-dom';
-import { CheckCircle, LogOut, Volume2, VolumeX, RotateCcw, Eye, EyeOff } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Download,
+  Volume2,
+  VolumeX,
+  Users,
+  X,
+  Send,
+  RotateCw,
+  Award,
+  CheckCircle2,
+  Lock,
+  Image as ImageIcon,
+  UserPlus,
+  Loader2,
+  AlertCircle,
+} from 'lucide-react';
+import { Layout } from '../components/Layout';
+import { StoryCover } from '../components/StoryCover';
+import { FallbackImage } from '../components/FallbackImage';
+import { downloadStoryPdf } from '../components/StoryPDF';
+import { api, ApiError, getSessionToken } from '../lib/api';
+import {
+  createClientActionId,
+  getPendingActions,
+  removePendingAction,
+  upsertPendingAction,
+} from '../lib/pendingQueue';
+import { isSpeechSupported, speakText, stopSpeaking } from '../lib/speech';
 import { useAuth } from '../contexts/AuthContext';
-import Header from '../components/Header';
-import StoryConsole from '../components/StoryConsole';
-import StoryMessage from '../components/StoryMessage';
-import CharacterList from '../components/CharacterList';
-import { isSpeechSupported, speakText, stopSpeech } from '../lib/speech';
-import { Story, Character } from '../types';
-import { StorySessionManager } from '../lib/session-manager';
-import { subscribeToStoryMessages } from '../lib/supabase-realtime';
-import { loadStoryWithCharacters, loadStoryMessages, completeStory, sendCharacterMessage, restartStory } from '../lib/story-service';
-import { archiveCharacter } from '../lib/character-service';
-import { getProfile } from '../lib/user-service';
-import Footer from '../components/Footer'; // Ensure Footer is imported
+import type { Character, PendingActionRecord, Story, StoryMessage } from '../types';
 
-import type { Message } from '../types';
+const QUICK_INTENTS = [
+  'Inspect the threshold closely for fresh marks before stepping inside.',
+  'Speak softly and ask who else has been here tonight.',
+  'Pause in the shadows to listen and note any pattern.',
+];
 
 export default function StorySession() {
-  const { id } = useParams();
-  const { user, loading } = useAuth();
-  if (loading) return <main>Loading story session...</main>;
-  if (!user || !id) return <Navigate to="/" replace />;
-  return <ActiveSession key={`${id}:${user.id}`} id={id} userId={user.id} />;
-}
+  const { id } = useParams<{ id: string }>();
+  const { user, openAuthModal, updatePreferences } = useAuth();
 
-function ActiveSession({ id, userId }: { id: string; userId: string }) {
-  const navigate = useNavigate();
-  const [connectionError, setConnectionError] = useState('');
   const [story, setStory] = useState<Story | null>(null);
-  const [character, setCharacter] = useState<Character | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [messages, setMessages] = useState<StoryMessage[]>([]);
+  const [pending, setPending] = useState<PendingActionRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [retryPending, setRetryPending] = useState(false);
-  const [retryAt, setRetryAt] = useState(0);
-  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [privateLocked, setPrivateLocked] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+
+  const [draft, setDraft] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'offline'>('connecting');
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  const loadSession = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    setError(null);
+    setPrivateLocked(false);
+    try {
+      const res = await api.getStory(id);
+      setStory(res.story);
+      setCharacters(res.characters);
+      setMessages(res.messages);
+
+      // Reconcile local durable queue (scoped to this tab's user) against confirmed server messages
+      const localPending = getPendingActions(id, user?.id);
+      const confirmedIds = new Set(res.messages.map((m) => m.clientActionId).filter(Boolean));
+      const merged: PendingActionRecord[] = [];
+      for (const item of localPending) {
+        if (confirmedIds.has(item.clientActionId)) {
+          removePendingAction(id, item.clientActionId);
+        } else {
+          merged.push(item);
+        }
+      }
+      for (const sp of res.pendingActions || []) {
+        if (!confirmedIds.has(sp.clientActionId) && !merged.some((m) => m.clientActionId === sp.clientActionId)) {
+          merged.push(sp);
+        }
+      }
+      setPending(merged);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && err.code === 'PRIVATE_STORY') {
+        setPrivateLocked(true);
+      } else {
+        setError(err instanceof Error ? err.message : 'Unable to load story session');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [id, user?.id]);
+
   useEffect(() => {
-    if (!retryAt) return;
-    const timer = setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
-      setSecondsLeft(remaining);
-      if (!remaining) setRetryAt(0);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [retryAt]);
-  const [error, setError] = useState('');
-  const [isActionEnabled, setIsActionEnabled] = useState(true);
-  const sessionManagerRef = useRef<StorySessionManager | null>(null);
-  const storyCharactersRef = useRef<Map<string, Character>>(new Map());
-  const [isNarrationEnabled, setIsNarrationEnabled] = useState(false);
-  const [areStoryImagesHidden, setAreStoryImagesHidden] = useState(true);
-  const messagesContainerRef = useRef<HTMLDivElement>(null!);
-  const narrationEnabledRef = useRef(false);
-  const autoScrollRef = useRef(true);
-  const speechSupportedRef = useRef(isSpeechSupported());
+    void loadSession();
+    return () => {
+      stopSpeaking();
+    };
+  }, [loadSession, user]);
 
-  // Update narration ref when state changes
+  // Scoped realtime EventSource listener with strict cleanup on navigation/unmount
   useEffect(() => {
-    narrationEnabledRef.current = isNarrationEnabled;
-  }, [isNarrationEnabled]);
+    if (!id || privateLocked || loading) return;
+    const token = getSessionToken();
+    const qs = token ? `?session=${encodeURIComponent(token)}` : '';
+    const es = new EventSource(`/api/stories/${encodeURIComponent(id)}/events${qs}`);
 
-  const scrollToBottom = () => {
-    if (!autoScrollRef.current || !messagesContainerRef.current) return;
+    es.addEventListener('connected', () => setLiveStatus('live'));
+    es.onerror = () => setLiveStatus('offline');
 
-    const container = messagesContainerRef.current;
-    if (container) {
-      container.scrollTop = container.scrollHeight;
+    es.addEventListener('message_created', (ev) => {
+      try {
+        const { message } = JSON.parse((ev as MessageEvent).data) as { message: StoryMessage };
+        setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+        if (message.clientActionId) {
+          removePendingAction(id, message.clientActionId);
+          setPending((prev) => prev.filter((p) => p.clientActionId !== message.clientActionId));
+        }
+      } catch {
+        // ignore malformed frame
+      }
+    });
+
+    es.addEventListener('story_updated', (ev) => {
+      try {
+        const { story: nextStory } = JSON.parse((ev as MessageEvent).data) as { story: Story };
+        setStory((prev) => (prev ? { ...prev, ...nextStory, isHost: prev.isHost, isJoined: prev.isJoined, myCharacterId: prev.myCharacterId, myCharacterName: prev.myCharacterName } : nextStory));
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener('character_joined', (ev) => {
+      try {
+        const { character } = JSON.parse((ev as MessageEvent).data) as { character: Character };
+        setCharacters((prev) => (prev.some((c) => c.id === character.id) ? prev : [...prev, character]));
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener('karma_updated', (ev) => {
+      try {
+        const { messageId, karmaCount } = JSON.parse((ev as MessageEvent).data) as { messageId: string; karmaCount: number };
+        setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, karmaCount } : m)));
+      } catch {
+        // ignore
+      }
+    });
+
+    es.addEventListener('story_restarted', () => {
+      void loadSession();
+    });
+
+    return () => {
+      es.close();
+      setLiveStatus('offline');
+    };
+  }, [id, privateLocked, loading, loadSession]);
+
+  const sendActionRecord = async (record: PendingActionRecord) => {
+    if (!id) return;
+    setSubmitting(true);
+    setError(null);
+    const activeRec: PendingActionRecord = { ...record, status: 'pending', error: undefined };
+    upsertPendingAction(activeRec);
+    setPending((prev) => {
+      const idx = prev.findIndex((p) => p.clientActionId === activeRec.clientActionId);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = activeRec;
+        return next;
+      }
+      return [...prev, activeRec];
+    });
+
+    try {
+      const res = await api.submitAction(id, {
+        clientActionId: activeRec.clientActionId,
+        content: activeRec.content,
+      });
+      removePendingAction(id, activeRec.clientActionId);
+      setPending((prev) => prev.filter((p) => p.clientActionId !== activeRec.clientActionId));
+      setMessages((prev) => {
+        const next = [...prev];
+        if (!next.some((m) => m.id === res.actionMessage.id)) next.push(res.actionMessage);
+        if (res.narrationMessage && !next.some((m) => m.id === res.narrationMessage!.id)) {
+          next.push(res.narrationMessage);
+        }
+        return next;
+      });
+      setStory(res.story);
+      setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+    } catch (err) {
+      const is429 = err instanceof ApiError && err.status === 429;
+      const failedRec: PendingActionRecord = {
+        ...activeRec,
+        status: is429 ? 'rate_limited' : 'failed',
+        error: err instanceof Error ? err.message : 'Unable to submit action. Retry safely.',
+      };
+      upsertPendingAction(failedRec);
+      setPending((prev) => prev.map((p) => (p.clientActionId === failedRec.clientActionId ? failedRec : p)));
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
-
-  // Handle scroll events to detect manual scrolling
-  useEffect(() => {
-    const container = messagesContainerRef.current;
-    if (!container) return;
-
-    function handleScroll() {
-      const { scrollTop, scrollHeight, clientHeight } = container;
-      const isAtBottom = scrollHeight - scrollTop - clientHeight < 50;
-      autoScrollRef.current = isAtBottom;
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!id || !story || !draft.trim()) return;
+    if (!user) {
+      openAuthModal();
+      return;
     }
-
-    container.addEventListener('scroll', handleScroll);
-    return () => container.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    let unsubscribe: (() => void) | undefined;
-    const speechTimers = new Set<ReturnType<typeof setTimeout>>();
-    const seen = new Set<string>();
-
-    function receive(message: Message) {
-      if (!active || seen.has(message.id)) return;
-      seen.add(message.id);
-      const enhanced = {
-        ...message,
-        character: message.characterId ? storyCharactersRef.current.get(message.characterId) : undefined
-      };
-      setMessages(prev => [...prev, enhanced].sort(
-        (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
-      ));
-      if (narrationEnabledRef.current && message.type === 'narrator') {
-        const timer = setTimeout(() => {
-          speechTimers.delete(timer);
-          if (active && narrationEnabledRef.current) speakText(message.content);
-        }, 100);
-        speechTimers.add(timer);
-      }
-    }
-
-    async function initialize() {
-      try {
-        const loadedStory = await loadStoryWithCharacters(id, true);
-        if (!active) return;
-        const player = loadedStory.characters.find(char => char.userId === userId);
-        if (!player) throw new Error('No active character found for this story.');
-        const manager = new StorySessionManager(loadedStory);
-        await manager.initialize();
-        if (!active) return;
-        const history = await loadStoryMessages(id);
-        if (!active) return;
-
-        sessionManagerRef.current = manager;
-        storyCharactersRef.current = new Map(loadedStory.characters.map(char => [char.id, char]));
-        setStory(loadedStory);
-        setCharacter(player);
-        history.forEach(message => seen.add(message.id));
-        setMessages(history);
-        unsubscribe = subscribeToStoryMessages(
-          id, receive, err => setConnectionError(err.message), () => setConnectionError('')
-        );
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to load story');
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-
-    void getProfile(userId).then(profile => {
-      if (!active || !profile) return;
-      setIsNarrationEnabled(profile.enableAudioNarration ?? false);
-      setAreStoryImagesHidden(!(profile.showImages ?? true));
-    }).catch(() => console.warn('Failed to load preferences'));
-    void initialize();
-    return () => {
-      active = false;
-      unsubscribe?.();
-      sessionManagerRef.current = null;
-      speechTimers.forEach(timer => clearTimeout(timer));
-      stopSpeech();
+    const content = draft.trim();
+    const record: PendingActionRecord = {
+      clientActionId: createClientActionId(),
+      storyId: id,
+      userId: user.id,
+      characterName: story.myCharacterName || user.displayName,
+      content,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
     };
-  }, [id, userId]);
+    setDraft('');
+    await sendActionRecord(record);
+  };
 
-  async function handleSendMessage(content?: string) {
-    const manager = sessionManagerRef.current;
-    if (!story || !character || !manager || !isActionEnabled || retryAt > Date.now()) return;
-    setError('');
-    setIsActionEnabled(false);
+  const handleKarma = async (msgId: string) => {
+    if (!user) {
+      openAuthModal();
+      return;
+    }
     try {
-      if (retryPending) await manager.retryNarration();
-      else if (content) await manager.submitAction(character, content);
-      setRetryPending(false);
+      const res = await api.toggleKarma(msgId);
+      setMessages((prev) => prev.map((m) => (m.id === msgId ? res.message : m)));
     } catch (err) {
-      setRetryPending(err instanceof NarrationError);
-      const deadline = err instanceof NarrationError ? err.retryAt : 0;
-      setRetryAt(deadline);
-      setSecondsLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
-      setError(err instanceof Error ? err.message : 'Failed to send message');
+      setError(err instanceof Error ? err.message : 'Could not update karma');
+    }
+  };
+
+  const handleExport = async (mode: 'full' | 'narration') => {
+    if (!id) return;
+    setExportBusy(true);
+    setExportOpen(false);
+    try {
+      const data = await api.exportStory(id, mode);
+      await downloadStoryPdf(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PDF export failed');
     } finally {
-      setIsActionEnabled(true);
+      setExportBusy(false);
     }
-  }
+  };
 
-  async function handleCompleteStory() {
-    if (!story || !character || !sessionManagerRef.current) return;
-
-    setIsActionEnabled(false);
-
-    const confirmMessage =
-      'Are you sure you want to mark this story as completed?\n\n' +
-      'This will generate an epic finale and permanently close the story for further actions.';
-
-    if (window.confirm(confirmMessage)) {
-      try {
-        // Generate and send the finale
-        await sessionManagerRef.current.completeStory(character);
-
-        // Mark the story as completed
-        await completeStory(story.id);
-
-        // Update local story status
-        setStory(prevStory =>
-          prevStory ? { ...prevStory, status: 'completed' } : null
-        );
-
-        // Archive all active characters
-        const archivePromises = story.characters
-          .filter(char => char.status === 'active')
-          .map(char => archiveCharacter(char.id, story.id));
-
-        await Promise.all(archivePromises);
-
-        // Redirect to story details page
-        navigate(`/stories/${story.id}`);
-      } catch (error) {
-        setIsActionEnabled(true);
-        setError(error instanceof Error ? error.message : 'Failed to complete story');
-      }
-    } else {
-      setIsActionEnabled(true);
+  const toggleSpeak = (msg: StoryMessage) => {
+    if (speakingId === msg.id) {
+      stopSpeaking();
+      setSpeakingId(null);
+      return;
     }
-  }
+    const started = speakText(msg.content, () => setSpeakingId(null));
+    if (started) setSpeakingId(msg.id);
+  };
 
-  async function handleLeaveStory() {
-    if (!character || !story) return;
-
-    const confirmMessage =
-      'Are you sure you want to leave this story?\n\n' +
-      'WARNING: Leaving will delete your character. If you want to rejoin the story later, ' +
-      'you will need to create a new character.';
-
-    if (window.confirm(confirmMessage)) {
-      try {
-        // Send the leaving message
-        await sendCharacterMessage(story.id, character.id, 'leaves the party');
-
-        // Archive the character and navigate
-        await archiveCharacter(character.id, story.id);
-        navigate(`/stories/${story.id}`);
-      } catch (error) {
-        setError(error instanceof Error ? error.message : 'Failed to leave story');
-      }
-    }
-  }
-
-  async function handleRestartStory() {
-    if (!story) return;
-
-    const confirmMessage =
-      'Are you sure you want to restart this story?\n\n' +
-      'WARNING: This will delete all story progress except for the initial setup. ' +
-      'This action cannot be undone.';
-
-    if (window.confirm(confirmMessage)) {
-      try {
-        await restartStory(story.id);
-        // Reload messages after restart
-        const loadedMessages = await loadStoryMessages(story.id);
-        setMessages(loadedMessages);
-        // Re-initialize session manager
-        if (sessionManagerRef.current) {
-          await sessionManagerRef.current.initialize();
-          setRetryPending(false);
-          setSecondsLeft(0);
-          setRetryAt(0);
-          setError('');
-        }
-      } catch (error) {
-        setError(error instanceof Error ? error.message : 'Failed to restart story');
-      }
-    }
-  }
-
-  // Handle narration toggle
-  function handleNarrationToggle() {
-    if (!isNarrationEnabled) {
-      setIsNarrationEnabled(true);
-    } else {
-      setIsNarrationEnabled(false);
-      stopSpeech();
-    }
-  }
+  const toggleShowImages = () => {
+    if (!user) return;
+    void updatePreferences({ showImages: !user.showImages });
+  };
 
   if (loading) {
     return (
-      <div className="min-h-screen flex flex-col">
-        <Header />
-        <main className="flex-grow flex items-center justify-center">
-          <div className="text-gray-600">Loading story session...</div>
-        </main>
-      </div>
+      <Layout hideFooter>
+        <div className="max-w-reading mx-auto px-4 py-16 space-y-4">
+          <div className="h-8 w-2/3 rounded bg-ivory-200 animate-pulse" />
+          <div className="h-44 rounded bg-ivory-200 animate-pulse" />
+        </div>
+      </Layout>
     );
   }
 
-  if (!story || !character) {
+  if (privateLocked) {
     return (
-      <div className="min-h-screen flex flex-col">
-        <Header />
-        <main className="flex-grow flex items-center justify-center">
-          <div className="text-red-600">
-            {error || 'Unable to load story session.'}
-          </div>
-        </main>
-      </div>
+      <Layout>
+        <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
+          <Lock className="h-8 w-8 text-copper-600 mx-auto" />
+          <h1 className="font-editorial text-2xl text-forest-900">Private Chronicle</h1>
+          <p className="text-sm text-ink-600">Enter your invitation code on the story details page to read this session.</p>
+          <Link to={`/stories/${id}`} className="inline-block px-4 py-2 rounded bg-forest-900 text-ivory-50 text-sm">
+            Enter invite code
+          </Link>
+        </div>
+      </Layout>
     );
   }
+
+  if (!story) {
+    return (
+      <Layout>
+        <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
+          <h1 className="font-editorial text-2xl text-forest-900">Story not found</h1>
+          <p className="text-sm text-ink-600">{error}</p>
+          <Link to="/stories" className="text-sm text-copper-700 underline underline-offset-4">
+            Return to shelf
+          </Link>
+        </div>
+      </Layout>
+    );
+  }
+
+  const isClosed = story.status === 'completed' || story.status === 'archived';
+  const showCover = user ? user.showImages : true;
+  let lastChapter = 0;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <Header />
-      <main className="flex-grow container mx-auto px-4 py-8">
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-            <div className="lg:col-span-3 space-y-4">
-            <div className="bg-white rounded-lg shadow-lg p-6 mb-4">
-              <div className="flex items-center justify-between mb-4">
-              <h1 className="text-2xl font-bold">{story.title}</h1>
-              <div className="flex space-x-2">
-                <div className="flex items-center space-x-2">
-                {speechSupportedRef.current && (
-                  <>
-                  <button
-                    onClick={() => setAreStoryImagesHidden(!areStoryImagesHidden)}
-                    title={areStoryImagesHidden ? "Hide Images" : "Show Images"}
-                    className={`p-2 rounded-md hover:bg-opacity-80 transition-colors ${
-                    areStoryImagesHidden
-                      ? 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
-                      : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                    }`}
-                  >
-                    {areStoryImagesHidden ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                  </button>
-                  <button
-                    onClick={handleNarrationToggle}
-                    title={isNarrationEnabled ? "Disable Audio Narration" : "Enable Audio Narration"}
-                    className={`p-2 rounded-md hover:bg-opacity-80 transition-colors ${
-                    isNarrationEnabled
-                      ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                      : 'bg-gray-200 text-gray-700 hover:bg-gray-300 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600'
-                    }`}
-                  >
-                    {isNarrationEnabled ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
-                  </button>
-                  </>
-                )}
-                <button
-                  onClick={handleRestartStory}
-                  title="Restart Story"
-                  className="p-2 bg-yellow-600 text-white rounded-md hover:bg-yellow-700 transition-colors"
-                >
-                  <RotateCcw className="h-5 w-5" />
-                </button>
-                <button
-                  onClick={handleLeaveStory}
-                  title="Leave Story"
-                  className="p-2 bg-red-600 text-white rounded-md hover:bg-red-700 transition-colors"
-                >
-                  <LogOut className="h-5 w-5" />
-                </button>
-                <button
-                  onClick={handleCompleteStory}
-                  title="Complete Story"
-                  className="p-2 bg-green-600 text-white rounded-md hover:bg-green-700 transition-colors"
-                >
-                  <CheckCircle className="h-5 w-5" />
-                </button>
-                </div>
-              </div>
-              </div>
+    <Layout hideFooter>
+      <div className="min-h-[calc(100vh-4rem)] flex flex-col">
+        {/* Compact Session Toolbar */}
+        <div className="sticky top-16 z-30 bg-ivory-100/95 backdrop-blur border-b border-ivory-300">
+          <div className="max-w-6xl mx-auto px-3 sm:px-6 h-12 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Link
+                to={`/stories/${story.id}`}
+                aria-label="Back to story details"
+                className="p-1.5 rounded text-ink-600 hover:bg-ivory-200 hover:text-forest-900 shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Link>
+              <h1 className="font-editorial text-base sm:text-lg font-semibold text-forest-900 truncate">
+                {story.title}
+              </h1>
+              <span
+                className={`hidden sm:inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border shrink-0 ${
+                  liveStatus === 'live'
+                    ? 'bg-forest-100 text-forest-800 border-forest-600/30'
+                    : 'bg-ivory-200 text-ink-500 border-ivory-300'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${liveStatus === 'live' ? 'bg-forest-700' : 'bg-ink-400'}`} />
+                {liveStatus === 'live' ? 'Live' : 'Syncing'}
+              </span>
             </div>
 
-            <div
-              className="bg-white rounded-lg shadow-lg overflow-y-auto flex flex-col-reverse"
-              style={{ height: '60vh' }}
-              ref={messagesContainerRef}
-            >
-              <div className="flex flex-col">
-              {messages
-                .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
-                .map((message, index) => {
-                const messageIndex = message.type === 'narrator' ?
-                  messages
-                  .slice(0, index + 1)
-                  .filter(msg => msg.type === 'narrator')
-                  .findIndex(msg => msg.id === message.id) + 1 : undefined;
-                return (
-                  <StoryMessage
-                  key={message.id}
-                  content={message.content}
-                  type={message.type}
-                  character={message.character}
-                  timestamp={message.createdAt}
-                  currentCharacter={character}
-                  messageIndex={messageIndex}
-                  areStoryImagesHidden={areStoryImagesHidden}
-                  />
-                );
-                })}
-              </div>
-            </div>
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {user && (
+                <button
+                  type="button"
+                  onClick={toggleShowImages}
+                  aria-label={user.showImages ? 'Hide illustrations' : 'Show illustrations'}
+                  title={user.showImages ? 'Hide illustrations' : 'Show illustrations'}
+                  className="p-1.5 rounded text-ink-600 hover:bg-ivory-200 hover:text-forest-900"
+                >
+                  <ImageIcon className={`h-4 w-4 ${user.showImages ? 'text-copper-600' : 'opacity-50'}`} />
+                </button>
+              )}
 
-            {connectionError && <p role="status">{connectionError}</p>}
-            {error && (
-              <div role="alert" className="rounded-lg bg-red-50 p-4 text-red-900">
-                {error}
-                {retryPending && (
-                  <button className="ml-3 font-semibold underline" disabled={!isActionEnabled || secondsLeft > 0}
-                    onClick={() => handleSendMessage()}>
-                    {secondsLeft ? `Retry in ${secondsLeft}s` : 'Retry narration'}
-                  </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  disabled={exportBusy}
+                  onClick={() => setExportOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium text-ink-700 hover:bg-ivory-200 border border-ivory-300"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{exportBusy ? 'Preparing…' : 'Export'}</span>
+                </button>
+                {exportOpen && (
+                  <div className="absolute right-0 mt-1.5 w-52 bg-ivory-50 border border-ivory-300 rounded-md shadow-lg py-1 z-40">
+                    <button
+                      type="button"
+                      onClick={() => void handleExport('full')}
+                      className="w-full text-left px-3 py-2 text-xs text-ink-800 hover:bg-ivory-200"
+                    >
+                      Whole transcript (PDF)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleExport('narration')}
+                      className="w-full text-left px-3 py-2 text-xs text-ink-800 hover:bg-ivory-200"
+                    >
+                      Narration only (PDF)
+                    </button>
+                  </div>
                 )}
               </div>
-            )}
-            <StoryConsole
-              story={story}
-              onSendMessage={handleSendMessage}
-              character={character}
-              onLeaveStory={handleLeaveStory}
-              onCompleteStory={handleCompleteStory}
-              isEnabled={isActionEnabled && !retryPending && story.status === 'active'}
-              paused={retryPending && isActionEnabled}
-            />
-            </div>
 
-          <div className="lg:col-span-1">
-            <CharacterList
-              characters={story.characters}
-              currentUserId={userId}
-            />
+              <button
+                type="button"
+                onClick={() => setNotesOpen((v) => !v)}
+                aria-expanded={notesOpen}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium border transition-colors ${
+                  notesOpen
+                    ? 'bg-forest-900 text-ivory-50 border-forest-900'
+                    : 'bg-ivory-50 text-ink-700 border-ivory-300 hover:border-copper-500'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Cast &amp; Notes</span>
+              </button>
+            </div>
           </div>
         </div>
-      </main>
-      <Footer />
-    </div>
+
+        {/* Collapsible Cast & Quest Notes Drawer */}
+        {notesOpen && (
+          <aside
+            aria-label="Cast and quest notes"
+            className="bg-ivory-200/75 border-b border-ivory-300 px-4 sm:px-6 py-4"
+          >
+            <div className="max-w-reading mx-auto space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] uppercase tracking-wider text-copper-700 font-medium">Main Quest</p>
+                  <p className="font-editorial text-sm text-ink-900 mt-0.5">{story.mainQuest}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNotesOpen(false)}
+                  aria-label="Close cast and quest notes"
+                  className="p-1 text-ink-500 hover:text-ink-900"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              {story.storyMechanics && (
+                <p className="text-xs text-ink-600">{story.storyMechanics}</p>
+              )}
+              <div className="pt-2 border-t border-ivory-300 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {characters.map((c) => (
+                  <div key={c.id} className="flex items-center gap-2.5 bg-ivory-50 border border-ivory-300 rounded px-2.5 py-2">
+                    <FallbackImage src={c.portraitUrl} alt={c.name} seed={c.portraitSeed} className="w-8 h-8 rounded-full" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-ink-900 truncate">{c.name}</p>
+                      <p className="text-[11px] text-copper-700 truncate">{c.ancestry} {c.roleClass}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {/* Centered 65ch Reading View */}
+        <div className="flex-1 w-full px-4 sm:px-6 pt-8 pb-10">
+          <article className="max-w-reading mx-auto space-y-7">
+            {showCover && (
+              <div className="rounded-md overflow-hidden border border-ivory-300">
+                <StoryCover title={story.title} theme={story.theme} variant={story.coverVariant} className="w-full h-36 sm:h-44" />
+              </div>
+            )}
+
+            <header className="text-center space-y-1.5">
+              <p className="text-xs uppercase tracking-[0.2em] text-copper-700">{story.tone}</p>
+              <h2 className="font-editorial text-3xl sm:text-4xl font-semibold text-forest-900">
+                {story.title}
+              </h2>
+              <p className="text-xs text-ink-500">
+                Round {story.round} · {characters.length}/{story.maxPlayers} authors
+                {isClosed ? ' · Read-only edition' : ''}
+              </p>
+            </header>
+
+            {error && (
+              <div role="alert" className="p-3 rounded border border-red-200 bg-red-50 text-sm text-red-900">
+                {error}
+              </div>
+            )}
+
+            {/* Transcript */}
+            <div className="space-y-6">
+              {messages.map((msg) => {
+                const showChapter = msg.chapter !== lastChapter;
+                lastChapter = msg.chapter;
+                const isOwnAction = Boolean(user && msg.userId === user.id);
+
+                return (
+                  <div key={msg.id} className="space-y-4">
+                    {showChapter && (
+                      <div className="ornament-divider pt-2" aria-label={msg.isFinale ? 'Finale' : `Chapter ${msg.chapter}`}>
+                        <span className="font-editorial italic text-xs tracking-widest uppercase text-copper-700">
+                          {msg.isFinale ? 'Finale' : `Chapter ${msg.chapter}`}
+                        </span>
+                      </div>
+                    )}
+
+                    {msg.role === 'narrator' ? (
+                      <section
+                        className={`space-y-3 ${
+                          msg.isFinale ? 'bg-ivory-200/65 border border-copper-400/50 rounded-md p-5 sm:p-6' : ''
+                        }`}
+                      >
+                        <div className="font-editorial text-[1.06rem] leading-[1.78] text-ink-900 whitespace-pre-line">
+                          {msg.content}
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-ink-500">
+                          <span>{msg.isFinale ? 'Concluding narration' : 'Narrator'}</span>
+                          {isSpeechSupported() && (
+                            <button
+                              type="button"
+                              onClick={() => toggleSpeak(msg)}
+                              className="inline-flex items-center gap-1 hover:text-forest-900 transition-colors"
+                            >
+                              {speakingId === msg.id ? (
+                                <>
+                                  <VolumeX className="h-3.5 w-3.5 text-copper-600" /> Stop
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="h-3.5 w-3.5" /> Read aloud
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </section>
+                    ) : (
+                      <blockquote className="border-l-2 border-forest-700 bg-ivory-50/90 pl-4 pr-3 py-3 rounded-r space-y-2">
+                        <div className="flex items-center gap-2.5">
+                          <FallbackImage
+                            src={msg.characterPortraitUrl}
+                            alt={msg.characterName}
+                            seed={msg.characterPortraitSeed}
+                            className="w-7 h-7 rounded-full"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <span className="font-semibold text-xs text-forest-900">{msg.characterName}</span>
+                            {msg.characterRole && (
+                              <span className="text-[11px] text-ink-500 ml-2">{msg.characterRole}</span>
+                            )}
+                          </div>
+                          {!isOwnAction && msg.role === 'action' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleKarma(msg.id)}
+                              aria-label={`Give karma to ${msg.characterName}'s action`}
+                              aria-pressed={msg.karmaGivenByMe}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border transition-colors ${
+                                msg.karmaGivenByMe
+                                  ? 'bg-copper-100 border-copper-500 text-copper-700'
+                                  : 'bg-white border-ivory-300 text-ink-600 hover:border-copper-400'
+                              }`}
+                            >
+                              <Award className="h-3 w-3" />
+                              <span>{msg.karmaCount}</span>
+                            </button>
+                          )}
+                          {isOwnAction && msg.karmaCount > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-copper-700">
+                              <Award className="h-3 w-3" /> {msg.karmaCount}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[0.98rem] leading-relaxed text-ink-700 font-editorial italic">
+                          {msg.content}
+                        </p>
+                      </blockquote>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Durable Pending & Retry Queue */}
+              {pending.map((item) => (
+                <div
+                  key={item.clientActionId}
+                  className={`border rounded-md p-4 space-y-2 ${
+                    item.status === 'pending'
+                      ? 'border-copper-400/60 bg-copper-100/35'
+                      : 'border-red-300 bg-red-50/80'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs font-medium">
+                    <span className="inline-flex items-center gap-1.5 text-ink-800">
+                      {item.status === 'pending' ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-copper-600" />
+                          Sending {item.characterName}’s action…
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle className="h-3.5 w-3.5 text-red-700" />
+                          {item.status === 'rate_limited' ? 'Rate limited — saved safely' : 'Delivery paused'}
+                        </>
+                      )}
+                    </span>
+                    {item.status !== 'pending' && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void sendActionRecord(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-forest-900 text-ivory-50 text-[11px] hover:bg-forest-800"
+                        >
+                          <RotateCw className="h-3 w-3" /> Retry
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (id) removePendingAction(id, item.clientActionId);
+                            setPending((prev) => prev.filter((p) => p.clientActionId !== item.clientActionId));
+                          }}
+                          className="text-[11px] text-ink-600 hover:text-ink-900"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-sm font-editorial italic text-ink-700">{item.content}</p>
+                  {item.error && <p className="text-xs text-red-800">{item.error}</p>}
+                </div>
+              ))}
+              <div ref={endRef} />
+            </div>
+          </article>
+        </div>
+
+        {/* Anchored Multiline Composer (375px safe) */}
+        <div className="sticky bottom-0 z-30 bg-ivory-100/95 backdrop-blur border-t border-ivory-300 px-3 sm:px-6 py-3">
+          <div className="max-w-reading mx-auto">
+            {isClosed ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-700 py-1">
+                <span className="inline-flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 text-forest-700" />
+                  This book is finished and read-only.
+                </span>
+                <Link to={`/stories/${story.id}`} className="text-xs text-copper-700 font-medium underline underline-offset-4">
+                  Story details &amp; clone
+                </Link>
+              </div>
+            ) : !story.isJoined ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+                <span className="text-xs sm:text-sm text-ink-600">
+                  {user
+                    ? 'Take a seat with a character to write in this story.'
+                    : 'Sign in with a demo account to join the story.'}
+                </span>
+                {user ? (
+                  <Link
+                    to={`/stories/${story.id}/create-character`}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-copper-500 hover:bg-copper-600 text-ivory-50 text-xs font-medium"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" /> Take a seat
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={openAuthModal}
+                    className="px-3.5 py-2 rounded bg-forest-900 text-ivory-50 text-xs font-medium"
+                  >
+                    Sign in
+                  </button>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleSubmit(e)} className="space-y-2">
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  {QUICK_INTENTS.map((intent, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setDraft(intent)}
+                      className="text-[11px] px-2.5 py-1 rounded border border-ivory-300 bg-ivory-50 text-ink-600 hover:border-copper-400 hover:text-forest-900 whitespace-nowrap shrink-0"
+                    >
+                      {idx === 0 ? 'Inspect closely' : idx === 1 ? 'Speak quietly' : 'Wait & listen'}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-end gap-2">
+                  <label htmlFor="action-composer" className="sr-only">
+                    Describe what {story.myCharacterName} intends to do
+                  </label>
+                  <textarea
+                    id="action-composer"
+                    rows={2}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={`What does ${story.myCharacterName || 'your character'} do next?`}
+                    className="flex-1 min-w-0 px-3 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900 placeholder:text-ink-400 resize-none"
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleSubmit(e as unknown as React.FormEvent);
+                      }
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={submitting || !draft.trim()}
+                    aria-label="Send action"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 h-[58px] rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium shrink-0 disabled:opacity-50 transition-colors"
+                  >
+                    <Send className="h-4 w-4 text-copper-400" />
+                    <span className="hidden sm:inline">Write</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    </Layout>
   );
 }

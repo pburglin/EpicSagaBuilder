@@ -1,43 +1,47 @@
 import { useState } from 'react';
+import { hashToColor } from '../lib/hashColor';
 
-interface ImageProps {
-  src?: string;
+interface FallbackImageProps {
+  src?: string | null;
   alt: string;
-  title?: string;
-  className: string;
-  fallbackClassName?: string;
+  seed: string;
+  className?: string;
+  label?: string;
 }
 
-function colorFor(seed: string) {
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619);
-  }
-  return `hsl(${(hash >>> 0) % 360} 42% 45%)`;
-}
-
-// Reset failure state when the URL changes, including when returning to a prior URL.
-export default function FallbackImage(props: ImageProps) {
-  const src = typeof props.src === 'string' ? props.src.trim() : '';
-  return <ImageAttempt key={src} {...props} src={src} />;
-}
-
-function ImageAttempt({ src, alt, title, className, fallbackClassName = '' }: ImageProps) {
+// Always hashes URL/seed to a solid background color beneath every image (including portraits)
+// so broken or missing images gracefully display a rich, readable monogram block.
+export function FallbackImage({ src, alt, seed, className = 'w-10 h-10 rounded-full', label }: FallbackImageProps) {
   const [failed, setFailed] = useState(false);
+  const bg = hashToColor(src || seed || alt);
+  const initials = (label || alt || '?')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
+
   if (!src || failed) {
     return (
-      <span
+      <div
         role="img"
         aria-label={alt}
-        title={title}
-        className={`block shrink-0 ${className} ${fallbackClassName}`}
-        style={{ backgroundColor: colorFor(src || alt) }}
-      />
+        className={`flex items-center justify-center font-editorial font-semibold text-ivory-50 select-none shrink-0 ${className}`}
+        style={{ backgroundColor: bg }}
+      >
+        <span className="text-xs tracking-wider">{initials}</span>
+      </div>
     );
   }
 
   return (
-    <img src={src} alt={alt} title={title} className={className}
-      onError={() => setFailed(true)} />
+    <div className={`relative overflow-hidden shrink-0 ${className}`} style={{ backgroundColor: bg }}>
+      <img
+        src={src}
+        alt={alt}
+        onError={() => setFailed(true)}
+        className="w-full h-full object-cover"
+      />
+    </div>
   );
 }

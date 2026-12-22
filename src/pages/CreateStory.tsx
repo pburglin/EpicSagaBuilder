@@ -1,424 +1,314 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ChevronDown, ChevronUp, Feather, Sparkles } from 'lucide-react';
+import { Layout } from '../components/Layout';
 import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../lib/supabase';
-import { sendNarratorMessage } from '../lib/story-service';
-import { aiOptimize } from '../lib/llm';
-import Header from '../components/Header';
-import Footer from '../components/Footer';
+import { api } from '../lib/api';
 
-const imageStyles = [
-  { value: 'anime style', name: 'Anime Style', description: 'Inspired by Japanese animation, this style features expressive characters, vibrant colors, and dramatic shading.' },
-  { value: 'Studio Ghibli style', name: 'Ghibliesque Style', description: 'Known for its soft color palettes, lush backgrounds, and whimsical storytelling elements.' },
-  { value: 'Disney style', name: 'WalterMouse Animation Style', description: 'Clean lines, exaggerated expressions, and bright, vibrant colors make this style instantly recognizable.' },
-  { value: 'realist style', name: 'Real', description: 'Strives to replicate real-world details with accurate lighting, shadows, and proportions.' },
-  { value: 'minimalism style', name: 'Minimalism', description: 'Uses clean lines, limited color palettes, and negative space to create sleek and modern visuals.' },
+const INSPIRATIONS = [
+  {
+    title: 'The Bell-Foundry Covenant',
+    premise:
+      'Every bronze bell cast in the valley rings one note lower than the forge master intended. Now the cathedral bell has fallen silent, and three rival guilds suspect sabotage beneath the foundry floor.',
+    mainQuest:
+      'Uncover who tampered with the master mold and ring the solstice chime before the frost market collapses.',
+    openingScene:
+      'Coal smoke hangs sweet and bitter between the brick arches. A hairline crack runs like pale lightning across the cooled bronze lip of the great bell.',
+    tone: 'Civic Mystery',
+    theme: 'river',
+  },
+  {
+    title: 'Letters from the Glass Cairn',
+    premise:
+      'Along the salt road north, travelers leave sealed promises inside hollow sea-glass cairns. This winter the cairns opened from the inside, spilling replies dated twenty years ahead.',
+    mainQuest:
+      'Follow the three earliest postmarks to the abandoned watch-post and decide which warnings deserve to be delivered.',
+    openingScene:
+      'Sea-wind worries the dry grass along the cliff edge. At your boot lies a folded slip of oiled linen, sealed with beeswax the color of bruised plum.',
+    tone: 'Wistful Fantasy',
+    theme: 'highland',
+  },
+  {
+    title: 'The Cedar Lantern Theatre',
+    premise:
+      'A wandering shadow-puppet troupe performs once a year in the orchard town. On opening night, their oldest leather puppet refused to fall silent after the curtain dropped.',
+    mainQuest:
+      'Piece together the forgotten ballad hiding behind the curtain before the town magistrate bans the troupe at dawn.',
+    openingScene:
+      'Backstage smells of pine resin and lamp oil. The calico screen still glows amber behind you, casting a tall crooked silhouette nobody remembers cutting.',
+    tone: 'Folklore Intrigue',
+    theme: 'forest',
+  },
 ];
 
 export default function CreateStory() {
-  const { user } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(false);
-  const [optimizing, setOptimizing] = useState(false);
-  const [error, setError] = useState('');
 
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    maxAuthors: 5,
-    imageUrl: '',
-    startingScene: '',
-    mainQuest: '',
-    characterClasses: '',
-    characterRaces: '',
-    isPrivate: false,
-    storyMechanics: '',
-    imageStyle: imageStyles[0].value // Default style
-  });
+  const [title, setTitle] = useState('');
+  const [premise, setPremise] = useState('');
+  const [mainQuest, setMainQuest] = useState('');
+  const [showDetails, setShowDetails] = useState(false);
 
-  const [selectedImageStyleDescription, setSelectedImageStyleDescription] = useState(imageStyles[0].description);
+  const [openingScene, setOpeningScene] = useState('');
+  const [storyMechanics, setStoryMechanics] = useState('');
+  const [tone, setTone] = useState('Atmospheric Fantasy');
+  const [theme, setTheme] = useState('maritime');
+  const [imageStyle, setImageStyle] = useState('engraved watercolor ink');
+  const [maxPlayers, setMaxPlayers] = useState(4);
+  const [isPrivate, setIsPrivate] = useState(false);
 
-  useEffect(() => {
-    const defaultStyle = imageStyles.find(style => style.value === formData.imageStyle);
-    if (defaultStyle) {
-      setSelectedImageStyleDescription(defaultStyle.description);
-    }
-  }, [formData.imageStyle]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [inspIndex, setInspIndex] = useState(0);
 
+  const applyInspiration = () => {
+    const pick = INSPIRATIONS[inspIndex % INSPIRATIONS.length];
+    setTitle(pick.title);
+    setPremise(pick.premise);
+    setMainQuest(pick.mainQuest);
+    setOpeningScene(pick.openingScene);
+    setTone(pick.tone);
+    setTheme(pick.theme);
+    setInspIndex((i) => i + 1);
+  };
 
-  async function handleOptimizeDescription() {
-    if (!formData.description.trim()) {
-      setError('Please enter a description to optimize');
-      return;
-    }
-
-    setOptimizing(true);
-    setError('');
-
-    try {
-      const optimizedDescription = await aiOptimize(formData.description);
-      setFormData(prev => ({
-        ...prev,
-        description: optimizedDescription.slice(0, 1024)
-      }));
-    } catch (error) {
-      console.error('Error optimizing description:', error);
-      setError('Error optimizing description');
-    } finally {
-      setOptimizing(false);
-    }
-  }
-
-  async function handleOptimizeMainQuest() {
-    if (!formData.mainQuest.trim()) {
-      setError('Please enter a main quest to optimize');
-      return;
-    }
-
-    setOptimizing(true);
-    setError('');
-
-    try {
-      const optimizedContent = await aiOptimize(formData.mainQuest);
-      setFormData(prev => ({
-        ...prev,
-        mainQuest: optimizedContent.slice(0, 1024)
-      }));
-    } catch (error) {
-      console.error('Error optimizing main quest:', error);
-      setError('Error optimizing main quest');
-    } finally {
-      setOptimizing(false);
-    }
-  }
-
-  async function handleOptimizeStartingScene() {
-    if (!formData.startingScene.trim()) {
-      setError('Please enter a starting scene to optimize');
-      return;
-    }
-
-    setOptimizing(true);
-    setError('');
-
-    try {
-      const optimizedContent = await aiOptimize(formData.startingScene);
-      setFormData(prev => ({
-        ...prev,
-        startingScene: optimizedContent.slice(0, 1024)
-      }));
-    } catch (error) {
-      console.error('Error optimizing starting scene:', error);
-      setError('Error optimizing starting scene');
-    } finally {
-      setOptimizing(false);
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
-      navigate('/');
+      openAuthModal();
       return;
     }
-
-    setLoading(true);
-    setError('');
-
-    const { data: story, error: storyError } = await supabase
-      .from('stories')
-      .insert({
-        title: formData.title,
-        description: formData.description,
-        max_authors: formData.maxAuthors,
-        image_url: formData.imageUrl,
-        starting_scene: formData.startingScene,
-        main_quest: formData.mainQuest,
-        character_classes: formData.characterClasses.split(',').map(s => s.trim()),
-        character_races: formData.characterRaces.split(',').map(s => s.trim()),
-        is_private: formData.isPrivate,
-        created_by: user.id,
-        story_mechanics: formData.storyMechanics,
-        image_style: formData.imageStyle // Add image style to database insert
-      })
-      .select()
-      .single();
-
-    setLoading(false);
-
-    if (storyError || !story) {
-      setError('Error creating story');
-      return;
-    }
-
+    setBusy(true);
+    setError(null);
     try {
-      await sendNarratorMessage(story.id, story.description);
-      await sendNarratorMessage(story.id, `Main Quest: ${story.main_quest}`);
-      await sendNarratorMessage(story.id, `Starting Scene: ${story.starting_scene}`);
-    } catch (error) {
-      console.error('Error initializing story messages:', error);
-      setError('Error initializing story');
-      return;
+      const res = await api.createStory({
+        title,
+        premise,
+        mainQuest,
+        openingScene,
+        tone,
+        theme,
+        imageStyle,
+        storyMechanics,
+        maxPlayers,
+        isPrivate,
+      });
+      navigate(`/stories/${res.story.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create story');
+    } finally {
+      setBusy(false);
     }
-
-    navigate('/stories');
-  }
-
-  function handleInputChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
-    const { name, value, type } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: type === 'checkbox' ? (e.target as HTMLInputElement).checked : value
-    }));
-
-    if (name === 'imageStyle') {
-      const selectedStyle = imageStyles.find(style => style.value === value);
-      if (selectedStyle) {
-        setSelectedImageStyleDescription(selectedStyle.description);
-      }
-    }
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-screen flex flex-col">
-        <Header />
-        <main className="flex-grow container mx-auto px-4 py-8">
-          <div className="max-w-3xl mx-auto">
-            <h1 className="text-3xl font-bold mb-8">Create New Story</h1>
-            <p className="text-red-600">You must sign in before you can create or join stories.</p>
-          </div>
-        </main>
-        <Footer />
-      </div>
-    );
-  }
+  };
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <Header />
-      <main className="flex-grow container mx-auto px-4 py-8">
-        <div className="max-w-3xl mx-auto">
-          <h1 className="text-3xl font-bold mb-8">Create New Story</h1>
+    <Layout>
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10">
+        <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+          <div>
+            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-forest-900">
+              Start a new story
+            </h1>
+            <p className="text-sm text-ink-600 mt-1">
+              Begin with title, premise, and quest. Tuck table mechanics and privacy under details.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={applyInspiration}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-copper-500/40 bg-copper-100/70 hover:bg-copper-100 text-copper-700 text-xs font-medium transition-colors"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Offer inspiration
+          </button>
+        </div>
 
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Title
-              </label>
-              <input
-                type="text"
-                name="title"
-                value={formData.title}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border rounded-md"
-                required
-              />
+        <form onSubmit={(e) => void handleSubmit(e)} className="bg-ivory-50 border border-ivory-300 rounded-md p-6 sm:p-8 space-y-5">
+          {error && (
+            <div role="alert" className="text-sm text-red-900 bg-red-50 border border-red-200 rounded px-3.5 py-2.5">
+              {error}
             </div>
+          )}
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Description
-              </label>
-              <div className="relative">
-                <textarea
-                  name="description"
-                  value={formData.description}
-                  onChange={handleInputChange}
-                  className="w-full px-3 py-2 border rounded-md"
-                  rows={4}
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={handleOptimizeDescription}
-                  disabled={optimizing}
-                  className="absolute right-2 bottom-2 bg-indigo-600 text-white px-3 py-1 rounded-md text-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {optimizing ? 'Optimizing...' : 'AI Optimize'}
-                </button>
+          <div>
+            <label htmlFor="story-title" className="block text-sm font-medium text-ink-800 mb-1.5">
+              Title
+            </label>
+            <input
+              id="story-title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="The Lanterns of Saltmere"
+              required
+              minLength={3}
+              maxLength={120}
+              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900 font-editorial text-base"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="story-premise" className="block text-sm font-medium text-ink-800 mb-1.5">
+              Premise
+            </label>
+            <textarea
+              id="story-premise"
+              value={premise}
+              onChange={(e) => setPremise(e.target.value)}
+              placeholder="Set the world and what just shifted..."
+              required
+              minLength={10}
+              rows={3}
+              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900 leading-relaxed"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="story-quest" className="block text-sm font-medium text-ink-800 mb-1.5">
+              Main Quest
+            </label>
+            <textarea
+              id="story-quest"
+              value={mainQuest}
+              onChange={(e) => setMainQuest(e.target.value)}
+              placeholder="What brings the authors together toward a shared ending?"
+              required
+              minLength={6}
+              rows={2}
+              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900 leading-relaxed"
+            />
+          </div>
+
+          <div className="border-t border-ivory-200 pt-4">
+            <button
+              type="button"
+              onClick={() => setShowDetails((v) => !v)}
+              aria-expanded={showDetails}
+              className="w-full flex items-center justify-between text-sm font-medium text-forest-900 hover:text-copper-700 py-1"
+            >
+              <span>World &amp; table details (opening scene, mechanics, style, capacity, privacy)</span>
+              {showDetails ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+
+            {showDetails && (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <label htmlFor="story-opening" className="block text-sm font-medium text-ink-800 mb-1.5">
+                    Opening Scene (optional)
+                  </label>
+                  <textarea
+                    id="story-opening"
+                    value={openingScene}
+                    onChange={(e) => setOpeningScene(e.target.value)}
+                    placeholder="Where do the characters stand on page one?"
+                    rows={3}
+                    className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="story-mechanics" className="block text-sm font-medium text-ink-800 mb-1.5">
+                    Mechanics &amp; Tone Notes (optional)
+                  </label>
+                  <textarea
+                    id="story-mechanics"
+                    value={storyMechanics}
+                    onChange={(e) => setStoryMechanics(e.target.value)}
+                    placeholder="Grounded stakes, focus on dialogue, no sudden deaths..."
+                    rows={2}
+                    className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm text-ink-900"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="story-tone" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
+                      Tone
+                    </label>
+                    <input
+                      id="story-tone"
+                      type="text"
+                      value={tone}
+                      onChange={(e) => setTone(e.target.value)}
+                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="story-theme" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
+                      Cover Theme
+                    </label>
+                    <select
+                      id="story-theme"
+                      value={theme}
+                      onChange={(e) => setTheme(e.target.value)}
+                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
+                    >
+                      <option value="maritime">Maritime Harbor</option>
+                      <option value="highland">Highland Observatory</option>
+                      <option value="forest">Conservatory &amp; Forest</option>
+                      <option value="river">River Bridge</option>
+                      <option value="nocturne">Candlelit Vault</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="story-style" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
+                      Visual Style
+                    </label>
+                    <input
+                      id="story-style"
+                      type="text"
+                      value={imageStyle}
+                      onChange={(e) => setImageStyle(e.target.value)}
+                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="story-max" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
+                      Author Capacity (2–10)
+                    </label>
+                    <input
+                      id="story-max"
+                      type="number"
+                      min={2}
+                      max={10}
+                      value={maxPlayers}
+                      onChange={(e) => setMaxPlayers(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={isPrivate}
+                    onChange={(e) => setIsPrivate(e.target.checked)}
+                    className="mt-0.5 accent-forest-900"
+                  />
+                  <span className="text-sm text-ink-700">
+                    Make this story private (invite code required even on direct links)
+                  </span>
+                </label>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Main Quest
-              </label>
-              <div className="relative">
-                <textarea
-                  name="mainQuest"
-                  value={formData.mainQuest}
-                  onChange={handleInputChange}
-                  className="w-full px-3 py-2 border rounded-md"
-                  rows={3}
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={handleOptimizeMainQuest}
-                  disabled={optimizing}
-                  className="absolute right-2 bottom-2 bg-indigo-600 text-white px-3 py-1 rounded-md text-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {optimizing ? 'Optimizing...' : 'AI Optimize'}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Starting Scene
-              </label>
-              <div className="relative">
-                <textarea
-                  name="startingScene"
-                  value={formData.startingScene}
-                  onChange={handleInputChange}
-                  className="w-full px-3 py-2 border rounded-md"
-                  rows={3}
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={handleOptimizeStartingScene}
-                  disabled={optimizing}
-                  className="absolute right-2 bottom-2 bg-indigo-600 text-white px-3 py-1 rounded-md text-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {optimizing ? 'Optimizing...' : 'AI Optimize'}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Story Mechanics (AI Instructions)
-              </label>
-              <textarea
-                name="storyMechanics"
-                value={formData.storyMechanics}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border rounded-md"
-                rows={3}
-                placeholder="Optional instructions for the AI about game mechanics, rules, or special systems"
-              />
-              <p className="mt-1 text-sm text-gray-500">
-                These instructions will be used to instruct the AI but will not be included in the story
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Maximum Authors
-              </label>
-              <input
-                type="number"
-                name="maxAuthors"
-                value={formData.maxAuthors}
-                onChange={handleInputChange}
-                min={1}
-                max={10}
-                className="w-full px-3 py-2 border rounded-md"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Story Image URL
-              </label>
-              <input
-                type="url"
-                name="imageUrl"
-                value={formData.imageUrl}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border rounded-md"
-                placeholder="https://example.com/image.jpg"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Story Scene Image Style
-              </label>
-              <select
-                name="imageStyle"
-                value={formData.imageStyle}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border rounded-md"
-                required
-              >
-                {imageStyles.map(style => (
-                  <option key={style.value} value={style.value}>{style.name}</option>
-                ))}
-              </select>
-              <p className="mt-1 text-sm text-gray-500">
-                {selectedImageStyleDescription}
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Character Classes
-              </label>
-              <input
-                type="text"
-                name="characterClasses"
-                value={formData.characterClasses}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border rounded-md"
-                placeholder="Warrior, Mage, Rogue, Cleric"
-                required
-              />
-              <p className="mt-1 text-sm text-gray-500">
-                Comma-separated list of available character classes
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Character Races
-              </label>
-              <input
-                type="text"
-                name="characterRaces"
-                value={formData.characterRaces}
-                onChange={handleInputChange}
-                className="w-full px-3 py-2 border rounded-md"
-                placeholder="Human, Elf, Dwarf, Halfling"
-                required
-              />
-              <p className="mt-1 text-sm text-gray-500">
-                Comma-separated list of available character races
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                name="isPrivate"
-                checked={formData.isPrivate}
-                onChange={handleInputChange}
-                className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
-              />
-              <label className="text-sm font-medium text-gray-700">
-                Private Story - if checked, the story will not be listed to other users
-              </label>
-            </div>
-
-            {error && (
-              <p className="text-red-600">{error}</p>
             )}
+          </div>
 
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-ink-500">
+              {user ? `Creating as ${user.displayName}` : 'You will be prompted to pick a local demo author.'}
+            </span>
             <button
               type="submit"
-              disabled={loading}
-              className="w-full bg-indigo-600 text-white py-2 px-4 rounded-md hover:bg-indigo-700 disabled:opacity-50"
+              disabled={busy}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium disabled:opacity-60 transition-colors"
             >
-              {loading ? 'Creating...' : 'Create Story'}
+              <Feather className="h-4 w-4 text-copper-400" />
+              {busy ? 'Opening book…' : 'Open story'}
             </button>
-          </form>
-        </div>
-      </main>
-      <Footer />
-    </div>
+          </div>
+        </form>
+      </div>
+    </Layout>
   );
 }

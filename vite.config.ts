@@ -1,18 +1,26 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// https://vitejs.dev/config/
 export default defineConfig({
-  server: { host: 'localhost', cors: false },
+  server: {
+    host: '127.0.0.1',
+    port: 5173,
+    cors: false,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:4173',
+        changeOrigin: false,
+      },
+    },
+  },
   plugins: [
     react(),
     {
-      name: 'local-development-only',
+      name: 'loopback-only-guard',
       apply: (_, env) => env.command === 'serve' && !env.isPreview,
       configResolved({ server }) {
-        // The CLI can override server.host. Keep the dev server off the LAN.
         if (server.host && !['localhost', '127.0.0.1', '::1'].includes(String(server.host))) {
-          throw new Error('Use a loopback host for the Vite development server.');
+          throw new Error('Use a loopback host for the Eventfy development server.');
         }
       },
     },

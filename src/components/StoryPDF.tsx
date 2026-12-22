@@ -1,152 +1,185 @@
-import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
-import type { Story, Message } from '../types';
-
-interface StoryPDFProps {
-  story: Story;
-  messages: Message[];
-  authors: Array<{id: string; username: string; avatarUrl?: string}>;
-  showPlayerCharacters: boolean;
-}
+import { Document, Page, Text, View, StyleSheet, pdf } from '@react-pdf/renderer';
+import type { Character, Story, StoryMessage } from '../types';
 
 const styles = StyleSheet.create({
   page: {
-    padding: 40,
-    fontFamily: 'Helvetica'
+    paddingTop: 54,
+    paddingBottom: 54,
+    paddingHorizontal: 56,
+    backgroundColor: '#faf6ee',
+    color: '#1e1a16',
+    fontFamily: 'Times-Roman',
+  },
+  kicker: {
+    fontSize: 9,
+    letterSpacing: 1.5,
+    textTransform: 'uppercase',
+    color: '#9c562c',
+    marginBottom: 8,
   },
   title: {
     fontSize: 24,
+    fontFamily: 'Times-Bold',
+    color: '#142822',
+    marginBottom: 8,
+  },
+  meta: {
+    fontSize: 10,
+    color: '#615549',
+    marginBottom: 14,
+  },
+  questBox: {
+    borderLeftWidth: 2,
+    borderLeftColor: '#b46a3c',
+    paddingLeft: 10,
     marginBottom: 20,
-    textAlign: 'center'
   },
-  section: {
-    marginBottom: 20
+  questText: {
+    fontSize: 10.5,
+    fontFamily: 'Times-Italic',
+    color: '#4a4138',
+    lineHeight: 1.45,
   },
-  heading: {
-    fontSize: 18,
-    marginBottom: 10
+  castHeading: {
+    fontSize: 11,
+    fontFamily: 'Times-Bold',
+    color: '#142822',
+    marginBottom: 6,
+    marginTop: 8,
   },
-  text: {
-    fontSize: 12,
-    lineHeight: 1.5
+  castItem: {
+    fontSize: 9.5,
+    color: '#4a4138',
+    marginBottom: 3,
   },
-  message: {
+  divider: {
+    borderBottomWidth: 0.75,
+    borderBottomColor: '#d8cbb2',
+    marginVertical: 14,
+  },
+  chapterHeader: {
+    fontSize: 9.5,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    color: '#9c562c',
+    marginTop: 12,
+    marginBottom: 6,
+  },
+  narratorText: {
+    fontSize: 11,
+    lineHeight: 1.55,
+    color: '#1e1a16',
     marginBottom: 10,
-    display: 'flex',
-    flexDirection: 'column'
-  }
+  },
+  actionWrap: {
+    borderLeftWidth: 1.5,
+    borderLeftColor: '#26473d',
+    paddingLeft: 10,
+    marginBottom: 10,
+  },
+  actionAuthor: {
+    fontSize: 9,
+    fontFamily: 'Times-Bold',
+    color: '#142822',
+    marginBottom: 2,
+  },
+  actionText: {
+    fontSize: 10.5,
+    fontFamily: 'Times-Italic',
+    lineHeight: 1.45,
+    color: '#4a4138',
+  },
+  footer: {
+    position: 'absolute',
+    bottom: 28,
+    left: 56,
+    right: 56,
+    fontSize: 8.5,
+    color: '#786b5e',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
 });
 
-const parseMessageContent = (content: string) => {
-  try {
-    const parsed = JSON.parse(content);
-    if (typeof parsed === 'object' && parsed.text) {
-      return parsed;
-    }
-  } catch {
-    // Not JSON, return as-is
-  }
-  return { text: content };
-};
+export interface StoryExportData {
+  mode: 'full' | 'narration';
+  story: Story;
+  characters: Character[];
+  messages: StoryMessage[];
+}
 
-export const StoryPDF = ({ story, messages, authors, showPlayerCharacters }: StoryPDFProps) => {
-  // Split messages into chunks for pagination
-  const messageChunks = [];
-  const chunkSize = 15;
-  const filteredMessages = messages
-    .filter(message => showPlayerCharacters || message.type === 'narrator');
-  
-  for (let i = 0; i < filteredMessages.length; i += chunkSize) {
-    messageChunks.push(filteredMessages.slice(i, i + chunkSize));
-  }
+function StoryBookDocument({ data }: { data: StoryExportData }) {
+  const { story, characters, messages, mode } = data;
+  let lastChapter = 0;
 
   return (
-    <Document>
-      {messageChunks.map((chunk, pageIndex) => (
-        <Page key={pageIndex} style={styles.page}>
-          {/* Page Header */}
-          <View style={{ position: 'absolute', top: 30, left: 0, right: 0, textAlign: 'center' }}>
-            <Text style={{ fontSize: 10, color: '#666' }}>{story?.title}</Text>
+    <Document title={story.title} author="Eventfy">
+      <Page size="A4" style={styles.page}>
+        <Text style={styles.kicker}>
+          Eventfy Edition · {mode === 'narration' ? 'Narration Only' : 'Complete Transcript'}
+        </Text>
+        <Text style={styles.title}>{story.title}</Text>
+        <Text style={styles.meta}>
+          {story.tone} · Hosted by {story.hostName} · Status: {story.status}
+        </Text>
+        <View style={styles.questBox}>
+          <Text style={styles.questText}>{story.mainQuest}</Text>
+        </View>
+
+        {characters.length > 0 && (
+          <View>
+            <Text style={styles.castHeading}>Cast of Authors</Text>
+            {characters.map((c) => (
+              <Text key={c.id} style={styles.castItem}>
+                {c.name} — {c.ancestry} {c.roleClass}
+                {c.motivation ? ` (${c.motivation})` : ''}
+              </Text>
+            ))}
           </View>
+        )}
 
-          {/* Page Footer */}
-          <View style={{ position: 'absolute', bottom: 30, left: 0, right: 0, textAlign: 'center' }}>
-            <Text style={{ fontSize: 10, color: '#666' }} render={({ pageNumber, totalPages }) => (
-              `Page ${pageNumber} of ${totalPages}`
-            )} fixed />
-          </View>
+        <View style={styles.divider} />
 
-          {/* Only show metadata on first page */}
-          {pageIndex === 0 && (
-            <>
-              <View style={styles.section}>
-                <Text style={styles.title}>{story?.title}</Text>
-                <Text style={styles.text}>{story?.description}</Text>
-              </View>
-
-              {/* Authors Section */}
-              <View style={styles.section}>
-                <Text style={styles.heading}>Contributing Authors</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-                  {authors.map((author, index) => (
-                    <View key={index} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                      {author.avatarUrl && (
-                        <Image
-                          src={author.avatarUrl}
-                          style={{ width: 20, height: 20, borderRadius: 10 }}
-                        />
-                      )}
-                      <Text style={styles.text}>{author.username}</Text>
-                    </View>
-                  ))}
+        {messages.map((msg) => {
+          const showChapter = msg.chapter !== lastChapter;
+          lastChapter = msg.chapter;
+          return (
+            <View key={msg.id} wrap={false}>
+              {showChapter && (
+                <Text style={styles.chapterHeader}>
+                  {msg.isFinale ? 'Finale' : `Chapter ${msg.chapter}`}
+                </Text>
+              )}
+              {msg.role === 'narrator' ? (
+                <Text style={styles.narratorText}>{msg.content}</Text>
+              ) : (
+                <View style={styles.actionWrap}>
+                  <Text style={styles.actionAuthor}>{msg.characterName}</Text>
+                  <Text style={styles.actionText}>{msg.content}</Text>
                 </View>
-              </View>
+              )}
+            </View>
+          );
+        })}
 
-              <View style={styles.section}>
-                <Text style={styles.heading}>Main Quest</Text>
-                <Text style={styles.text}>{story?.mainQuest}</Text>
-              </View>
-
-              <View style={styles.section}>
-                <Text style={styles.heading}>Starting Scene</Text>
-                <Text style={styles.text}>{story?.startingScene}</Text>
-              </View>
-
-              <Text style={styles.heading}>Story Chronicle</Text>
-            </>
-          )}
-
-          {/* Messages Section */}
-          <View style={styles.section}>
-            {chunk.map((message) => {
-              const content = parseMessageContent(message.content);
-              const truncatedText = content.text.length > 1000
-                ? content.text.substring(0, 1000)
-                : content.text;
-              
-              const imageUrl = content.imageUrl || content.image_url || content.image
-                ? content.imageUrl || content.image_url || content.image
-                : `https://image.pollinations.ai/prompt/anime style ${truncatedText}`;
-
-              return (
-                <View key={message.id} style={styles.message}>
-                  <Text style={styles.text}>
-                    {message.type === 'narrator'
-                      ? content.text
-                      : `${story?.characters.find(c => c.id === message.characterId)?.name}: ${content.text}`
-                    }
-                  </Text>
-                  {imageUrl && (
-                    <Image
-                      src={imageUrl}
-                      style={{ width: '50%', marginTop: 10 }}
-                    />
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        </Page>
-      ))}
+        <View style={styles.footer} fixed>
+          <Text>{story.title}</Text>
+          <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
+        </View>
+      </Page>
     </Document>
   );
-};
+}
+
+export async function downloadStoryPdf(data: StoryExportData): Promise<void> {
+  const blob = await pdf(<StoryBookDocument data={data} />).toBlob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const slug = data.story.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'eventfy-story';
+  a.href = url;
+  a.download = `${slug}-${data.mode === 'narration' ? 'narration' : 'transcript'}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

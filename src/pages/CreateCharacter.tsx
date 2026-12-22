@@ -1,284 +1,228 @@
-import FallbackImage from '../components/FallbackImage';
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Lock, UserPlus } from 'lucide-react';
+import { Layout } from '../components/Layout';
+import { FallbackImage } from '../components/FallbackImage';
+import { api, ApiError } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { createCharacter } from '../lib/character-service';
-import { loadStoryWithCharacters } from '../lib/story-service';
-import { aiOptimize } from '../lib/llm';
-import Header from '../components/Header';
-import Footer from '../components/Footer';
 import type { Story } from '../types';
 
 export default function CreateCharacter() {
-  const { id } = useParams();
+  const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
-  const [story, setStory] = useState<Story | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [optimizing, setOptimizing] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const { user, openAuthModal } = useAuth();
 
-  const [formData, setFormData] = useState({
-    name: '',
-    class: '',
-    race: '',
-    description: '',
-    imageUrl: ''
-  });
+  const [story, setStory] = useState<Story | null>(null);
+  const [name, setName] = useState('');
+  const [ancestry, setAncestry] = useState('Human');
+  const [roleClass, setRoleClass] = useState('Scholar');
+  const [portraitUrl, setPortraitUrl] = useState('');
+  const [abilities, setAbilities] = useState('');
+  const [motivation, setMotivation] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [privateLocked, setPrivateLocked] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) {
-      navigate('/profile');
-      return;
-    }
-    loadStory();
-  }, [id, user, navigate]);
-
-  async function handleOptimizeDescription() {
-    if (!formData.description.trim()) {
-      setError('Please enter a description to optimize');
-      return;
-    }
-
-    setOptimizing(true);
-    setError('');
-
-    try {
-      const optimizedDescription = await aiOptimize(formData.description);
-      setFormData(prev => ({
-        ...prev,
-        description: optimizedDescription.slice(0, 1024) // Ensure it's within limit
-      }));
-    } catch (error) {
-      console.error('Error optimizing description:', error);
-      setError('Error optimizing description');
-    } finally {
-      setOptimizing(false);
-    }
-  }
-
-  async function loadStory() {
     if (!id) return;
+    setPrivateLocked(false);
+    setError(null);
+    api
+      .getStory(id)
+      .then((res) => {
+        setStory(res.story);
+        if (res.story.allowedAncestries.length) setAncestry(res.story.allowedAncestries[0]);
+        if (res.story.allowedClasses.length) setRoleClass(res.story.allowedClasses[0]);
+      })
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 403 && err.code === 'PRIVATE_STORY') {
+          setPrivateLocked(true);
+        } else {
+          setError(err instanceof Error ? err.message : 'Unable to load story');
+        }
+      });
+  }, [id, user]);
 
-    try {
-      const storyData = await loadStoryWithCharacters(id);
-      setStory(storyData);
-
-      if (storyData && storyData.characterRaces.length === 1) {
-        setFormData((prevData) => ({
-          ...prevData,
-          race: storyData.characterRaces[0],
-        }));
-      }
-
-      if (storyData && storyData.characterClasses.length === 1) {
-        setFormData((prevData) => ({
-          ...prevData,
-          class: storyData.characterClasses[0],
-        }));
-      }
-  
-    } catch {
-      setError('Failed to load story');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !story) return;
-
-    setSaving(true);
-    setError('');
-
+    if (!id) return;
+    if (!user) {
+      openAuthModal();
+      return;
+    }
+    setBusy(true);
+    setError(null);
     try {
-      await createCharacter({
-        ...formData,
-        userId: user.id,
-        storyId: story.id
+      await api.createCharacter(id, {
+        name,
+        ancestry,
+        roleClass,
+        portraitUrl,
+        abilities,
+        motivation,
       });
       navigate(`/stories/${id}/session`);
     } catch (err) {
-      console.error('Character creation error:', err);
-      setError(err instanceof Error ? err.message : 'Failed to create character');
-      setSaving(false);
+      setError(err instanceof Error ? err.message : 'Unable to join story');
+    } finally {
+      setBusy(false);
     }
-  }
+  };
 
-  function handleInputChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
-    const { name, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: value
-    }));
-  }
-
-  if (loading) {
+  if (privateLocked) {
     return (
-      <div className="min-h-screen flex flex-col">
-        <Header />
-        <main className="flex-grow flex items-center justify-center">
-          <div className="text-gray-600">Loading story details...</div>
-        </main>
-        <Footer />
-      </div>
-    );
-  }
-
-  if (error || !story) {
-    return (
-      <div className="min-h-screen flex flex-col">
-        <Header />
-        <main className="flex-grow flex items-center justify-center">
-          <div className="text-red-600">{error || 'Story not found'}</div>
-        </main>
-        <Footer />
-      </div>
+      <Layout>
+        <div className="max-w-md mx-auto px-4 py-16 text-center space-y-4">
+          <Lock className="h-8 w-8 text-copper-600 mx-auto" />
+          <h1 className="font-editorial text-2xl text-forest-900">Private Chronicle</h1>
+          <p className="text-sm text-ink-600">
+            This story is private. Enter your invitation code on the story details page before creating a character.
+          </p>
+          <Link to={`/stories/${id}`} className="inline-block px-4 py-2 rounded bg-forest-900 text-ivory-50 text-sm">
+            Enter invite code
+          </Link>
+        </div>
+      </Layout>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <Header />
-      <main className="flex-grow container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto">
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg overflow-hidden">
-            <FallbackImage
-              src={story.imageUrl}
-              alt={story.title}
-              className="w-full h-64 object-cover"
-            />
-            <div className="p-8">
-            <h1 className="text-3xl font-bold mb-6">Create Your Character</h1>
-            
-            <div className="mb-8 p-6 bg-gray-50 dark:bg-gray-700 rounded-lg">
-              <h2 className="text-xl font-semibold mb-4">Story Context</h2>
-              <p className="text-gray-600 dark:text-gray-300 mb-4"><strong>{story.title}</strong></p>
-              <p className="text-gray-600 dark:text-gray-300 mb-4">{story.description}</p>
-              <p className="text-gray-600 dark:text-gray-300 mb-4">
-                <strong>Main Quest:</strong> {story.mainQuest}
-              </p>
-              <p className="text-gray-600 dark:text-gray-300">
-                <strong>Starting Scene:</strong> {story.startingScene}
-              </p>
+    <Layout>
+      <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+        <Link to={id ? `/stories/${id}` : '/stories'} className="inline-flex items-center gap-1.5 text-sm text-ink-600 hover:text-forest-900">
+          <ArrowLeft className="h-4 w-4" /> Back to story
+        </Link>
+
+        <div>
+          <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-forest-900">
+            Create your character
+          </h1>
+          {story && (
+            <p className="text-sm text-ink-600 mt-1">
+              Joining <strong className="text-ink-900">{story.title}</strong> ({story.characterCount}/{story.maxPlayers} seats filled).
+            </p>
+          )}
+        </div>
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="bg-ivory-50 border border-ivory-300 rounded-md p-6 sm:p-8 space-y-5">
+          {error && (
+            <div role="alert" className="text-sm text-red-900 bg-red-50 border border-red-200 rounded px-3.5 py-2.5">
+              {error}
             </div>
+          )}
 
-            <form onSubmit={handleSubmit} className="space-y-6">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Character Name
-                </label>
-                <input
-                  type="text"
-                  name="name"
-                  value={formData.name}
-                  onChange={handleInputChange}
-                  className="w-full px-3 py-2 border rounded-md"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Class
-                </label>
-                <select
-                  name="class"
-                  value={formData.class}
-                  onChange={handleInputChange}
-                  className="w-full px-3 py-2 border rounded-md"
-                  required
-                >
-                  <option value="">Select a class</option>
-                  {story.characterClasses.map((className) => (
-                    <option key={className} value={className}>
-                      {className}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Race
-                </label>
-                <select
-                  name="race"
-                  value={formData.race}
-                  onChange={handleInputChange}
-                  className="w-full px-3 py-2 border rounded-md"
-                  required
-                >
-                  <option value="">Select a race</option>
-                  {story.characterRaces.map((race) => (
-                    <option key={race} value={race}>
-                      {race}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Character Description
-                </label>
-                <div className="relative">
-                  <textarea
-                    name="description"
-                    value={formData.description}
-                    onChange={handleInputChange}
-                    className="w-full px-3 py-2 border rounded-md"
-                    rows={4}
-                    required
-                    placeholder="Describe your character's personality, background, and notable traits..."
-                  />
-                  <button
-                    type="button"
-                    onClick={handleOptimizeDescription}
-                    disabled={optimizing}
-                    className="absolute right-2 bottom-2 bg-indigo-600 text-white px-3 py-1 rounded-md text-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {optimizing ? 'Optimizing...' : 'AI Optimize'}
-                  </button>
-                </div>
-                <p className="mt-1 text-sm text-gray-500">
-                  Create a memorable character that fits the story's theme and setting.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Character Image URL
-                </label>
-                <input
-                  type="url"
-                  name="imageUrl"
-                  value={formData.imageUrl}
-                  onChange={handleInputChange}
-                  className="w-full px-3 py-2 border rounded-md"
-                  placeholder="https://example.com/character-image.jpg"
-                />
-              </div>
-
-              {error && (
-                <p className="text-red-600">{error}</p>
-              )}
-
-              <button
-                type="submit"
-                disabled={saving}
-                className="w-full bg-indigo-600 text-white py-3 px-4 rounded-md hover:bg-indigo-700 disabled:opacity-50"
-              >
-                {saving ? 'Creating Character...' : 'Create Character'}
-              </button>
-            </form>
+          <div className="flex items-center gap-4 pb-4 border-b border-ivory-200">
+            <FallbackImage
+              src={portraitUrl}
+              alt={name || 'Character Portrait'}
+              seed={`${name}-${ancestry}-${roleClass}`}
+              className="w-16 h-16 rounded-full"
+            />
+            <div className="flex-1 min-w-0">
+              <label htmlFor="char-portrait" className="block text-xs uppercase tracking-wider text-ink-500 mb-1">
+                Portrait URL (optional — hashed color monogram fallback)
+              </label>
+              <input
+                id="char-portrait"
+                type="url"
+                value={portraitUrl}
+                onChange={(e) => setPortraitUrl(e.target.value)}
+                placeholder="https://... (optional)"
+                className="w-full px-3 py-1.5 rounded border border-ivory-400 bg-white text-sm"
+              />
             </div>
           </div>
-        </div>
-      </main>
-      <Footer />
-    </div>
+
+          <div>
+            <label htmlFor="char-name" className="block text-sm font-medium text-ink-800 mb-1.5">
+              Character Name
+            </label>
+            <input
+              id="char-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Alistair Quay"
+              required
+              minLength={2}
+              maxLength={60}
+              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm font-editorial text-base"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="char-ancestry" className="block text-sm font-medium text-ink-800 mb-1.5">
+                Ancestry
+              </label>
+              <select
+                id="char-ancestry"
+                value={ancestry}
+                onChange={(e) => setAncestry(e.target.value)}
+                className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
+              >
+                {(story?.allowedAncestries || ['Human', 'Elf', 'Dwarf', 'Halfling', 'Gnome']).map((a) => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="char-class" className="block text-sm font-medium text-ink-800 mb-1.5">
+                Class / Role
+              </label>
+              <select
+                id="char-class"
+                value={roleClass}
+                onChange={(e) => setRoleClass(e.target.value)}
+                className="w-full px-3 py-2 rounded border border-ivory-400 bg-white text-sm"
+              >
+                {(story?.allowedClasses || ['Scholar', 'Ranger', 'Warden', 'Envoy', 'Artisan']).map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="char-abilities" className="block text-sm font-medium text-ink-800 mb-1.5">
+              Notable Abilities &amp; Keepsakes
+            </label>
+            <input
+              id="char-abilities"
+              type="text"
+              value={abilities}
+              onChange={(e) => setAbilities(e.target.value)}
+              placeholder="e.g. Compass reading, lock-wires, quiet patience"
+              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="char-motivation" className="block text-sm font-medium text-ink-800 mb-1.5">
+              Motivation
+            </label>
+            <textarea
+              id="char-motivation"
+              value={motivation}
+              onChange={(e) => setMotivation(e.target.value)}
+              placeholder="Why did they step into this story?"
+              rows={2}
+              className="w-full px-3.5 py-2 rounded border border-ivory-400 bg-white text-sm"
+            />
+          </div>
+
+          <div className="pt-2 flex justify-end">
+            <button
+              type="submit"
+              disabled={busy}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-copper-500 hover:bg-copper-600 text-ivory-50 text-sm font-medium disabled:opacity-60 transition-colors"
+            >
+              <UserPlus className="h-4 w-4" />
+              {busy ? 'Taking seat…' : 'Take seat & enter story'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </Layout>
   );
 }

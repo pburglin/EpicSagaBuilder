@@ -1,246 +1,134 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Feather, Search } from 'lucide-react';
+import { Layout } from '../components/Layout';
+import { StoryCard } from '../components/StoryCard';
+import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
-import { supabase } from '../lib/supabase';
-import Header from '../components/Header';
-import Footer from '../components/Footer';
-import StoryCard from '../components/StoryCard';
-import type { Story, Character } from '../types';
+import type { Story } from '../types';
+
+const FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'open', label: 'Open Seats' },
+  { id: 'active', label: 'In Progress' },
+  { id: 'completed', label: 'Finished Books' },
+  { id: 'mine', label: 'My Library' },
+  { id: 'archived', label: 'Archived' },
+];
 
 export default function Stories() {
-  const { user, loading: authLoading } = useAuth();
+  const { user } = useAuth();
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
   const [stories, setStories] = useState<Story[]>([]);
   const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'completed'>('all');
-  const [originalFilter, setOriginalFilter] = useState<'all' | 'original' | 'cloned'>('all');
-  const [characterSlotsFilter, setCharacterSlotsFilter] = useState<'all' | 'open' | 'empty' | 'full'>('all');
-  const [myStoriesOnly, setMyStoriesOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<'created' | 'updated' | 'karma'>('created');
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    loadStories();
-  }, [statusFilter, originalFilter, characterSlotsFilter, myStoriesOnly, sortBy, user]);
-
-  async function loadStories() {
-    if (myStoriesOnly && !user) {
-      setStories([]);
-      setLoading(false);
-      return;
-    }
-
+    let active = true;
     setLoading(true);
-    let query = supabase
-      .from('stories')
-      .select(`
-        *,
-        characters(
-          id,
-          name,
-          class,
-          race,
-          description,
-          image_url,
-          user_id,
-          story_id,
-          karma_points,
-          status
-        )
-      `)
-      .order('created_at', { ascending: false })
-      .or(`is_private.eq.false${user ? ',created_by.eq.' + user.id : ''}`);
-
-    // Apply status filter
-    if (statusFilter !== 'all') {
-      query = query.eq('status', statusFilter);
-    }
-
-    // Apply original/cloned filter
-    if (originalFilter === 'original') {
-      query = query.is('cloned_from', null);
-    } else if (originalFilter === 'cloned') {
-      query = query.not('cloned_from', 'is', null);
-    }
-
-    // Apply my stories filter
-    if (myStoriesOnly && user) {
-      const { data: userStories } = await supabase
-        .from('characters')
-        .select('story_id')
-        .eq('user_id', user.id);
-
-      if (userStories) {
-        query = query.in('id', userStories.map(story => story.story_id));
-      }
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('Error loading stories:', error);
-      return;
-    }
-
-    let processedStories = data.map(story => ({
-      id: story.id,
-      title: story.title,
-      description: story.description,
-      status: story.status,
-      maxAuthors: story.max_authors,
-      currentAuthors: story.current_authors,
-      createdAt: story.created_at,
-      imageUrl: story.image_url || '',
-      characterClasses: story.character_classes,
-      characterRaces: story.character_races,
-      startingScene: story.starting_scene,
-      mainQuest: story.main_quest,
-      cloned_from: story.cloned_from ?? undefined,
-      characters: (story.characters || [])
-        .filter((char: { status?: string }) => char.status === 'active')
-        .map((char) => ({
-          ...char,
-          imageUrl: char.image_url || '',
-          userId: char.user_id,
-          storyId: char.story_id,
-          karmaPoints: char.karma_points,
-          status: char.status || 'active'
-      })),
-      is_private: story.is_private, 
-    }));
-
-    if (characterSlotsFilter === 'empty') {
-      processedStories = processedStories.filter(story => story.currentAuthors === 0);
-    } else if (characterSlotsFilter === 'full') {
-      processedStories = processedStories.filter(story => story.currentAuthors >= story.maxAuthors);
-    } else if (characterSlotsFilter === 'open') {
-      processedStories = processedStories.filter(story => story.currentAuthors < story.maxAuthors);
-    }
-
-    // Sort stories
-    switch (sortBy) {
-      case 'karma':
-        processedStories.sort((a, b) => {
-          const aKarma = a.characters.reduce((sum: number, char: { karmaPoints?: number }) => sum + (char.karmaPoints || 0), 0);
-          const bKarma = b.characters.reduce((sum: number, char: { karmaPoints?: number }) => sum + (char.karmaPoints || 0), 0);
-          return bKarma - aKarma;
-        });
-        break;
-      case 'updated':
-        processedStories.sort((a, b) => {
-          const aLastUpdate = Math.max(
-            new Date(a.createdAt).getTime(),
-            ...a.characters.map((char: Character & { updated_at?: string }) => new Date(char.updated_at || a.createdAt).getTime())
-          );
-          const bLastUpdate = Math.max(
-            new Date(b.createdAt).getTime(),
-            ...b.characters.map((char: Character & { updated_at?: string }) => new Date(char.updated_at || b.createdAt).getTime())
-          );
-          return bLastUpdate - aLastUpdate;
-        });
-        break;
-      case 'created':
-      default:
-        processedStories.sort((a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-        break;
-    }
-
-    setStories(processedStories);
-    setLoading(false);
-  }
+    setError(null);
+    api
+      .listStories({ filter, q: query, includeArchived: filter === 'archived' })
+      .then((res) => {
+        if (active) setStories(res.stories);
+      })
+      .catch((err) => {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load stories');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [filter, query, user]);
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <Header />
-      <main className="flex-grow container mx-auto px-4 py-8">
-        <div className="flex flex-col md:flex-row justify-between items-center mb-8">
-          <h1 className="text-3xl font-bold">Stories</h1>
-          <div className="flex gap-4">
-            {!authLoading && (
-              <div className="flex gap-4">
-                <div className="flex flex-col">
-                  <label className="text-xs text-gray-500 mb-1">Sort by</label>
-                  <select
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as 'created' | 'updated' | 'karma')}
-                    className="rounded border-gray-300 text-sm"
-                  >
-                    <option value="created">Created Date</option>
-                    <option value="updated">Last Update</option>
-                    <option value="karma">Karma</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col">
-                  <label className="text-xs text-gray-500 mb-1">Status</label>
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'completed')}
-                    className="rounded border-gray-300 text-sm"
-                  >
-                    <option value="all">All</option>
-                    <option value="active">Active</option>
-                    <option value="completed">Completed</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col">
-                  <label className="text-xs text-gray-500 mb-1">Original</label>
-                  <select
-                    value={originalFilter}
-                    onChange={(e) => setOriginalFilter(e.target.value as 'all' | 'original' | 'cloned')}
-                    className="rounded border-gray-300 text-sm"
-                  >
-                    <option value="all">All</option>
-                    <option value="original">Original</option>
-                    <option value="cloned">Cloned</option>
-                  </select>
-                </div>
-
-                <div className="flex flex-col">
-                  <label className="text-xs text-gray-500 mb-1">Slots</label>
-                  <select
-                    value={characterSlotsFilter}
-                    onChange={(e) => setCharacterSlotsFilter(e.target.value as 'all' | 'open' | 'empty' | 'full')}
-                    className="rounded border-gray-300 text-sm"
-                  >
-                    <option value="all">All</option>
-                    <option value="open">Open</option>
-                    <option value="empty">Empty</option>
-                    <option value="full">Full</option>
-                  </select>
-                </div>
-
-                {user && (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={myStoriesOnly}
-                      onChange={(e) => setMyStoriesOnly(e.target.checked)}
-                      className="rounded text-indigo-600"
-                    />
-                    <span className="text-sm text-gray-700">My Stories</span>
-                  </div>
-                )}
-              </div>
-            )}
+    <Layout>
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-ivory-300 pb-5">
+          <div>
+            <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-forest-900">
+              Adventure Shelf
+            </h1>
+            <p className="text-sm text-ink-600 mt-1">
+              Discover open tables, resume active tales, or read completed editions.
+            </p>
           </div>
+          <Link
+            to="/stories/new"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded bg-forest-900 hover:bg-forest-800 text-ivory-50 text-sm font-medium shrink-0 transition-colors"
+          >
+            <Feather className="h-4 w-4 text-copper-400" />
+            Create story
+          </Link>
         </div>
 
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div role="tablist" aria-label="Filter stories" className="flex flex-wrap gap-1.5">
+            {FILTERS.map((f) => {
+              const disabled = f.id === 'mine' && !user;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === f.id}
+                  disabled={disabled}
+                  onClick={() => setFilter(f.id)}
+                  className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
+                    filter === f.id
+                      ? 'bg-forest-900 text-ivory-50 border-forest-900'
+                      : 'bg-ivory-50 text-ink-700 border-ivory-300 hover:border-copper-500 disabled:opacity-40'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <label className="relative block w-full md:w-72">
+            <span className="sr-only">Search adventures</span>
+            <Search className="h-4 w-4 text-ink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search title, quest, or tone…"
+              className="w-full pl-9 pr-3 py-1.5 rounded border border-ivory-300 bg-white text-sm text-ink-900 placeholder:text-ink-400"
+            />
+          </label>
+        </div>
+
+        {error && (
+          <div role="alert" className="p-4 rounded border border-red-200 bg-red-50 text-sm text-red-900">
+            {error}
+          </div>
+        )}
+
         {loading ? (
-          <div className="text-center py-8">Loading stories...</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-72 rounded-md bg-ivory-200 border border-ivory-300 animate-pulse" />
+            ))}
+          </div>
         ) : stories.length === 0 ? (
-          <div className="text-center py-8 text-gray-500">
-            No stories found. Why not create one?
+          <div className="bg-ivory-50 border border-ivory-300 rounded-md p-10 text-center space-y-2">
+            <p className="font-editorial text-xl text-ink-800">No stories match this view.</p>
+            <p className="text-sm text-ink-500">
+              Try another filter, or open a blank ledger of your own.
+            </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {stories.map((story) => (
-              <StoryCard key={story.id} story={story} />
+              <StoryCard key={story.id} story={story} showCover={user ? user.showImages : true} />
             ))}
           </div>
         )}
-      </main>
-      <Footer />
-    </div>
+      </div>
+    </Layout>
   );
 }

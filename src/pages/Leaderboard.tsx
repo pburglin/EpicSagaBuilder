@@ -1,219 +1,83 @@
-import FallbackImage from '../components/FallbackImage';
-import { useState, useEffect } from 'react';
-import { Trophy, Users, Scroll } from 'lucide-react';
-import Header from '../components/Header';
-import Footer from '../components/Footer';
-import { supabase } from '../lib/supabase';
-import type { Character } from '../types';
-
-interface UserStats {
-  id: string;
-  username: string;
-  avatarUrl: string;
-  totalKarma: number;
-  storiesCount: number;
-  characters: Character[];
-}
-
-interface StoryStats {
-  id: string;
-  title: string;
-  image_url: string | null;
-  characters: Character[];
-  totalKarma: number;
-}
+import { useEffect, useState } from 'react';
+import { Award, Feather, BookOpen } from 'lucide-react';
+import { Layout } from '../components/Layout';
+import { FallbackImage } from '../components/FallbackImage';
+import { api } from '../lib/api';
+import type { LeaderboardEntry } from '../types';
 
 export default function Leaderboard() {
-  const [topStories, setTopStories] = useState<StoryStats[]>([]);
-  const [topUsers, setTopUsers] = useState<UserStats[]>([]);
+  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function loadLeaderboards() {
-      try {
-        // Load top stories
-        const { data: stories } = await supabase
-          .from('stories')
-          .select(`
-            *,
-            characters (
-              id, name, class, race, description, image_url, karma_points,
-              user_id, story_id, status
-            )
-          `)
-          .order('current_authors', { ascending: false })
-          .limit(10);
-
-
-        if (stories) {
-          const storiesWithKarma = stories.map(story => ({
-            ...story,
-            totalKarma: story.characters.reduce(
-              (sum, char) => sum + (char.karma_points || 0),
-              0
-            ),
-            characters: story.characters.map(char => ({
-              ...char,
-              karmaPoints: char.karma_points,
-              imageUrl: char.image_url || import.meta.env.VITE_DEFAULT_CHARACTER_IMAGE,
-              userId: char.user_id,
-              storyId: char.story_id
-            }))
-          })).sort((a, b) => b.totalKarma - a.totalKarma);
-
-
-          setTopStories(storiesWithKarma);
-        }
-
-        // Load top users
-        const { data: users } = await supabase
-          .from('users')
-          .select(`
-            id, username, avatar_url,
-            characters (
-              id, name, class, race, description, image_url, karma_points,
-              user_id, story_id, status
-            )
-          `)
-          .limit(10);
-
-        if (users) {
-          const usersWithStats = users.map(user => ({
-            id: user.id,
-            username: user.username,
-            avatarUrl: user.avatar_url || import.meta.env.VITE_DEFAULT_CHARACTER_IMAGE,
-            totalKarma: user.characters.reduce(
-              (sum, char) => sum + (char.karma_points || 0),
-              0
-            ),
-            storiesCount: new Set(user.characters.map(char => char.story_id)).size,
-            characters: user.characters.map(char => ({
-              ...char,
-              karmaPoints: char.karma_points,
-              imageUrl: char.image_url || import.meta.env.VITE_DEFAULT_CHARACTER_IMAGE,
-              userId: char.user_id,
-              storyId: char.story_id
-            }))
-          })).sort((a, b) => b.totalKarma - a.totalKarma);
-
-          setTopUsers(usersWithStats);
-        }
-      } catch (error) {
-        console.error('Error loading leaderboards:', error);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    loadLeaderboards();
+    api
+      .getLeaderboard()
+      .then((res) => setEntries(res.entries))
+      .catch(() => setEntries([]))
+      .finally(() => setLoading(false));
   }, []);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex flex-col">
-        <Header />
-        <main className="flex-grow flex items-center justify-center">
-          <div className="text-gray-600">Loading leaderboards...</div>
-        </main>
-        <Footer />
-      </div>
-    );
-  }
-
   return (
-    <div className="min-h-screen flex flex-col">
-      <Header />
-      <main className="flex-grow container mx-auto px-4 py-8">
-        <h1 className="text-3xl font-bold mb-8 flex items-center gap-2">
-          <Trophy className="h-8 w-8 text-yellow-500" />
-          Leaderboards
-        </h1>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* Top Stories */}
-          <div>
-            <h2 className="text-2xl font-semibold mb-4 flex items-center gap-2">
-              <Scroll className="h-6 w-6 text-indigo-500" />
-              Top Stories
-            </h2>
-            <div className="space-y-4">
-              {topStories.map((story, index) => (
-                <div key={story.id} className="bg-white rounded-lg shadow p-4">
-                  <div className="flex items-center gap-4">
-                    <span className="text-2xl font-bold text-gray-400">
-                      #{index + 1}
-                    </span>
-                    <FallbackImage
-                      src={story.image_url ?? undefined}
-                      alt={story.title}
-                      className="w-16 h-16 rounded-lg object-cover"
-                    />
-                    <div className="flex-grow">
-                      <h3 className="font-semibold">{story.title}</h3>
-                      <p className="text-sm text-gray-600">
-                        {story.characters.length} characters • {story.totalKarma} karma
-                      </p>
-                      <div className="flex -space-x-2 mt-2">
-                        {story.characters.slice(0, 5).map(char => (
-                          <FallbackImage
-                            key={char.id}
-                            src={char.imageUrl}
-                            alt={char.name}
-                            title={`${char.name} (${char.karmaPoints} karma)`}
-                            className="w-8 h-8 rounded-full border-2 border-white"
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Top Users */}
-          <div>
-            <h2 className="text-2xl font-semibold mb-4 flex items-center gap-2">
-              <Users className="h-6 w-6 text-indigo-500" />
-              Top Authors
-            </h2>
-            <div className="space-y-4">
-              {topUsers.map((user, index) => (
-                <div key={user.id} className="bg-white rounded-lg shadow p-4">
-                  <div className="flex items-center gap-4">
-                    <span className="text-2xl font-bold text-gray-400">
-                      #{index + 1}
-                    </span>
-                    <FallbackImage
-                      src={user.avatarUrl}
-                      alt={user.username}
-                      className="w-16 h-16 rounded-lg object-cover"
-                    />
-                    <div className="flex-grow">
-                      <h3 className="font-semibold">{user.username}</h3>
-                      <p className="text-sm text-gray-600">
-                        {user.storiesCount} stories • {user.totalKarma} karma
-                      </p>
-                      <div className="flex -space-x-2 mt-2">
-                        {user.characters.slice(0, 5).map(char => (
-                          <FallbackImage
-                            key={char.id}
-                            src={char.imageUrl}
-                            alt={char.name}
-                            title={`${char.name} (${char.karmaPoints} karma)`}
-                            className="w-8 h-8 rounded-full border-2 border-white"
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+    <Layout>
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-10 space-y-6">
+        <div className="border-b border-ivory-300 pb-4">
+          <h1 className="font-editorial text-3xl sm:text-4xl font-semibold text-forest-900">
+            Author Rankings
+          </h1>
+          <p className="text-sm text-ink-600 mt-1">
+            Recognition earned from peers’ karma votes, actions penned, and completed sagas.
+          </p>
         </div>
-      </main>
-      <Footer />
-    </div>
+
+        {loading ? (
+          <div className="h-56 rounded-md bg-ivory-200 animate-pulse" />
+        ) : (
+          <div className="bg-ivory-50 border border-ivory-300 rounded-md overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-ivory-200/70 text-xs uppercase tracking-wider text-ink-600 border-b border-ivory-300">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Rank</th>
+                    <th className="px-4 py-3 font-medium">Author</th>
+                    <th className="px-4 py-3 font-medium text-right">
+                      <span className="inline-flex items-center gap-1"><Award className="h-3.5 w-3.5 text-copper-600" /> Karma</span>
+                    </th>
+                    <th className="px-4 py-3 font-medium text-right">
+                      <span className="inline-flex items-center gap-1"><Feather className="h-3.5 w-3.5 text-forest-700" /> Actions</span>
+                    </th>
+                    <th className="px-4 py-3 font-medium text-right">
+                      <span className="inline-flex items-center gap-1"><BookOpen className="h-3.5 w-3.5 text-forest-700" /> Finished</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-ivory-200">
+                  {entries.map((entry, idx) => (
+                    <tr key={entry.userId} className="hover:bg-ivory-100/70">
+                      <td className="px-4 py-3 font-editorial text-lg text-copper-700 font-semibold w-14">
+                        {idx + 1}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <FallbackImage alt={entry.displayName} seed={entry.handle} className="w-9 h-9 rounded-full" />
+                          <div>
+                            <div className="font-medium text-ink-900">{entry.displayName}</div>
+                            <div className="text-xs text-ink-500">
+                              @{entry.handle}{entry.isDemo ? ' · Demo' : ''}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right font-semibold text-copper-700">{entry.karma}</td>
+                      <td className="px-4 py-3 text-right text-ink-700">{entry.actionsPenned}</td>
+                      <td className="px-4 py-3 text-right text-ink-700">{entry.storiesCompleted}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+    </Layout>
   );
 }

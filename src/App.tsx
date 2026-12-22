@@ -1,36 +1,33 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { AuthProvider } from './contexts/AuthContext';
 import Home from './pages/Home';
-import Profile from './pages/Profile';
-import CreateStory from './pages/CreateStory';
 import Stories from './pages/Stories';
-import Terms from './pages/Terms';
-import FAQ from './pages/FAQ';
 import StoryDetails from './pages/StoryDetails';
+import CreateStory from './pages/CreateStory';
 import CreateCharacter from './pages/CreateCharacter';
 import StorySession from './pages/StorySession';
 import Leaderboard from './pages/Leaderboard';
-import { AuthProvider } from './contexts/AuthContext';
-import { ThemeProvider } from './contexts/ThemeContext';
+import Profile from './pages/Profile';
+import FAQ from './pages/FAQ';
+import Terms from './pages/Terms';
 
-function App() {
+export function App() {
   return (
     <AuthProvider>
-      <ThemeProvider>
-      <Router>
+      <BrowserRouter>
         <Routes>
           <Route path="/" element={<Home />} />
-          <Route path="/profile" element={<Profile />} />
-          <Route path="/stories/new" element={<CreateStory />} />
-          <Route path="/faq" element={<FAQ />} />
-          <Route path="/terms" element={<Terms />} />
           <Route path="/stories" element={<Stories />} />
+          <Route path="/stories/new" element={<CreateStory />} />
           <Route path="/stories/:id" element={<StoryDetails />} />
           <Route path="/stories/:id/create-character" element={<CreateCharacter />} />
           <Route path="/stories/:id/session" element={<StorySession />} />
           <Route path="/leaderboard" element={<Leaderboard />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/faq" element={<FAQ />} />
+          <Route path="/terms" element={<Terms />} />
         </Routes>
-      </Router>
-      </ThemeProvider>
+      </BrowserRouter>
     </AuthProvider>
   );
 }

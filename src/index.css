@@ -2,67 +2,65 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: light;
+@layer base {
+  html {
+    background-color: #faf6ee;
+    color: #1e1a16;
+    scroll-behavior: smooth;
+    overflow-x: hidden;
+  }
+
+  body {
+    overflow-x: hidden;
+    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    background-color: #faf6ee;
+    color: #1e1a16;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  }
+
+  *:focus-visible {
+    outline: 2px solid #b46a3c;
+    outline-offset: 2px;
+  }
 }
 
-:root.dark {
-  color-scheme: dark;
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
-/* Base styles */
-body {
-  @apply bg-gray-50 text-gray-900 transition-colors duration-200;
+.paper-grain {
+  background-color: #faf6ee;
+  background-image:
+    radial-gradient(rgba(120, 96, 68, 0.04) 1px, transparent 0),
+    radial-gradient(rgba(20, 40, 34, 0.025) 1px, transparent 0);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
 }
 
-.dark body {
-  @apply bg-gray-900 text-gray-100;
+.ornament-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  color: #b46a3c;
 }
 
-/* Card and container styles */
-.dark .bg-white {
-  @apply bg-gray-800;
-}
-
-.dark .text-gray-900 {
-  @apply text-gray-100;
-}
-
-.dark .text-gray-700 {
-  @apply text-gray-300;
-}
-
-.dark .text-gray-600 {
-  @apply text-gray-400;
-}
-
-.dark .border {
-  @apply border-gray-700;
-}
-
-/* Form elements */
-.dark input,
-.dark select,
-.dark textarea {
-  @apply bg-gray-700 border-gray-600 text-gray-100;
-}
-
-.dark input::placeholder,
-.dark textarea::placeholder {
-  @apply text-gray-400;
-}
-
-/* Button styles */
-.dark .bg-gray-100 {
-  @apply bg-gray-700;
-}
-
-.dark .hover\:bg-gray-200:hover {
-  @apply hover:bg-gray-600;
-}
-
-/* Shadow adjustments */
-.dark .shadow-lg,
-.dark .shadow-md {
-  @apply shadow-gray-900/50;
+.ornament-divider::before,
+.ornament-divider::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  max-width: 7rem;
+  background-color: #d8cbb2;
 }

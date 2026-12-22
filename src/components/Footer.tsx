@@ -1,24 +1,21 @@
 import { Link } from 'react-router-dom';
+import { EventfyMark } from './EventfyMark';
 
-export default function Footer() {
+export function Footer() {
   return (
-    <footer className="bg-gray-50 dark:bg-gray-800 border-t dark:border-gray-700">
-      <div className="max-w-7xl mx-auto py-12 px-4 sm:px-6 lg:px-8">
-        <nav className="flex justify-center space-x-6">
-          <Link to="/faq" className="text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200">FAQ</Link>
-          <Link to="/terms" className="text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200">Terms of Use</Link>
-          <a 
-            href="https://github.com/pburglin/EpicSagaBuilder"
-            target="_blank" 
-            rel="noopener noreferrer"
-            className="text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
-          >
-            GitHub
-          </a>
+    <footer className="border-t border-ivory-300 bg-ivory-200/70 text-ink-600 mt-16">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm">
+        <div className="flex items-center gap-2.5 text-forest-900">
+          <EventfyMark className="h-5 w-5" />
+          <span className="font-editorial font-semibold">Eventfy</span>
+          <span className="text-ink-500 text-xs">Local literary preview</span>
+        </div>
+        <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-5">
+          <Link to="/stories" className="hover:text-forest-900 transition-colors">Shelf</Link>
+          <Link to="/leaderboard" className="hover:text-forest-900 transition-colors">Rankings</Link>
+          <Link to="/faq" className="hover:text-forest-900 transition-colors">Help &amp; FAQ</Link>
+          <Link to="/terms" className="hover:text-forest-900 transition-colors">Terms</Link>
         </nav>
-        <p className="mt-8 text-center text-gray-500 dark:text-gray-400">
-          © {new Date().getFullYear()} Epic Saga Builder. All rights reserved.
-        </p>
       </div>
     </footer>
   );
