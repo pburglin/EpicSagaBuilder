@@ -140,16 +140,18 @@ reply = {
 await stories.sendNarratorMessage('s', 'Welcome');
 assert.equal(last().body.type, 'narrator');
 const originalChannel = supabase.channel;
-let listener, received;
+const originalRemove = supabase.removeChannel;
+let listener, received, statusListener, removed;
+supabase.removeChannel = async channel => { removed = channel; };
 supabase.channel = () => ({
   on(event, options, cb) {
     assert.equal(options.filter, 'story_id=eq.s');
     listener = cb;
     return this;
   },
-  subscribe() {}
+  subscribe(cb) { statusListener = cb; }
 });
-subscribeToStoryMessages('s', row => {
+const stop = subscribeToStoryMessages('s', row => {
   received = row;
 }, error => {
   throw error;
@@ -163,7 +165,30 @@ listener({
 });
 assert.equal(received.characterId, 'c');
 assert.equal(received.createdAt, '2025-01-01');
+stop();
+assert.ok(removed);
+listener({ new: { ...reply, character_id: 'late' } });
+statusListener('CHANNEL_ERROR');
+assert.equal(received.characterId, 'c');
 supabase.channel = originalChannel;
+supabase.removeChannel = originalRemove;
+
+// Exercise the SDK's actual joining state without opening a network connection.
+const originalConnect = supabase.realtime.connect;
+supabase.realtime.connect = () => {};
+const watch = () => subscribeToStoryMessages('s', () => {}, err => { throw err; });
+const stopFirst = watch();
+const stopSecond = watch();
+assert.equal(new Set(supabase.getChannels().map(c => c.topic)).size, 2);
+stopFirst();
+stopSecond();
+const stopThird = watch();
+stopThird();
+await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(supabase.getChannels().length, 0);
+supabase.realtime.connect = originalConnect;
+await supabase.realtime.disconnect();
+console.log('PASS overlapping Supabase joins, immediate re-entry, teardown and stale callbacks');
 reply = [{
   ...reply,
   characters: hero

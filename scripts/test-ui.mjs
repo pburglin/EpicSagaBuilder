@@ -133,6 +133,14 @@ const html = readFileSync(resolve(outDir, 'index.html'), 'utf8');
 const bundle = html.match(/src="\/(assets\/index-[^"]+\.js)"/)[1];
 const file = resolve(outDir, bundle);
 assert.ok(readFileSync(file, 'utf8').includes('https://test.invalid'));
+const refreshTest = process.argv.includes('--refresh');
+if (refreshTest) {
+  localStorage.setItem('sb-test-auth-token', JSON.stringify({
+    user, access_token: 'test', refresh_token: 'test', token_type: 'bearer',
+    expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600
+  }));
+  history.replaceState({}, '', '/stories/s/session');
+}
 await import(file);
 const $ = s => document.querySelector(s);
 const wait = async fn => {
@@ -159,6 +167,21 @@ const fill = (sel, value) => {
   }));
 };
 try {
+  if (refreshTest) {
+    const ready = () => $('input[placeholder="describe your action..."]') && !$('[role=alert]');
+    await wait(ready);
+    assert.equal(location.pathname, '/stories/s/session');
+    assert.equal(writes.filter(([p]) => p.endsWith('/start_story_round')).length, 1);
+    for (const storyId of ['t', 's']) {
+      const count = writes.length;
+      goto('/stories/' + storyId + '/session');
+      await wait(() => writes.length > count && ready());
+    }
+    assert.equal(writes.filter(([p]) => p.endsWith('/start_story_round')).length, 3);
+    assert.deepEqual(failures, []);
+    console.log('PASS direct authenticated session load and switching stories twice');
+    process.exit(0);
+  }
   await text('Moon Quest');
   async function failCover() {
     const cover = $('img[alt="Moon Quest"]');

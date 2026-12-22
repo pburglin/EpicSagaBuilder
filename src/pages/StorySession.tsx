@@ -1,7 +1,6 @@
 import { NarrationError } from '../lib/llm';
 import { useState, useEffect, useRef } from 'react';
-import type { RealtimeChannel } from '@supabase/supabase-js';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Navigate, useParams, useNavigate } from 'react-router-dom';
 import { CheckCircle, LogOut, Volume2, VolumeX, RotateCcw, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import Header from '../components/Header';
@@ -21,8 +20,15 @@ import type { Message } from '../types';
 
 export default function StorySession() {
   const { id } = useParams();
+  const { user, loading } = useAuth();
+  if (loading) return <main>Loading story session...</main>;
+  if (!user || !id) return <Navigate to="/" replace />;
+  return <ActiveSession key={`${id}:${user.id}`} id={id} userId={user.id} />;
+}
+
+function ActiveSession({ id, userId }: { id: string; userId: string }) {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const [connectionError, setConnectionError] = useState('');
   const [story, setStory] = useState<Story | null>(null);
   const [character, setCharacter] = useState<Character | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -47,22 +53,8 @@ export default function StorySession() {
   const [areStoryImagesHidden, setAreStoryImagesHidden] = useState(true);
   const messagesContainerRef = useRef<HTMLDivElement>(null!);
   const narrationEnabledRef = useRef(false);
-  const subscriptionRef = useRef<RealtimeChannel | null>(null);
   const autoScrollRef = useRef(true);
   const speechSupportedRef = useRef(isSpeechSupported());
-
-  // Cleanup function
-  useEffect(() => {
-    return () => {
-      console.log('Cleaning up StorySession');
-      if (subscriptionRef.current) {
-        console.log('Unsubscribing from channel');
-        subscriptionRef.current.unsubscribe();
-        subscriptionRef.current = null;
-      }
-      stopSpeech();
-    };
-  }, []);
 
   // Update narration ref when state changes
   useEffect(() => {
@@ -98,119 +90,72 @@ export default function StorySession() {
   }, []);
 
   useEffect(() => {
-    if (!user) {
-      console.log('No user found, redirecting to profile');
-      navigate('/profile');
-      return;
-    }
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    const speechTimers = new Set<ReturnType<typeof setTimeout>>();
+    const seen = new Set<string>();
 
-    async function loadPreferences() {
-      try {
-        const profile = await getProfile(user!.id);
-        if (profile) {
-          setIsNarrationEnabled(profile.enableAudioNarration ?? false);
-          setAreStoryImagesHidden(!(profile.showImages ?? true));
-        }
-      } catch (error) {
-        console.error('Failed to load preferences:', error);
+    function receive(message: Message) {
+      if (!active || seen.has(message.id)) return;
+      seen.add(message.id);
+      const enhanced = {
+        ...message,
+        character: message.characterId ? storyCharactersRef.current.get(message.characterId) : undefined
+      };
+      setMessages(prev => [...prev, enhanced].sort(
+        (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)
+      ));
+      if (narrationEnabledRef.current && message.type === 'narrator') {
+        const timer = setTimeout(() => {
+          speechTimers.delete(timer);
+          if (active && narrationEnabledRef.current) speakText(message.content);
+        }, 100);
+        speechTimers.add(timer);
       }
     }
-
-    loadPreferences();
-  }, [user]);
-
-  useEffect(() => {
-    if (!user) return;
 
     async function initialize() {
-      console.log('Initializing StorySession with:', { userId: user!.id, storyId: id });
-
       try {
-        const loadedStory = await loadStoryWithCharacters(id!, true);
-        //console.log('Loaded story:', loadedStory);
-        setStory(loadedStory);
-        console.log('Loaded story image style:', loadedStory.image_style); // Add logging
-
-        // Initialize characters map
-        storyCharactersRef.current = new Map(
-          loadedStory.characters.map(char => [char.id, char])
-        );
-
-        // Initialize session manager
+        const loadedStory = await loadStoryWithCharacters(id, true);
+        if (!active) return;
+        const player = loadedStory.characters.find(char => char.userId === userId);
+        if (!player) throw new Error('No active character found for this story.');
         const manager = new StorySessionManager(loadedStory);
         await manager.initialize();
+        if (!active) return;
+        const history = await loadStoryMessages(id);
+        if (!active) return;
+
         sessionManagerRef.current = manager;
-
-        const userCharacter = loadedStory.characters.find(char => char.userId === user!.id);
-        //console.log('Found user character:', userCharacter);
-
-        if (userCharacter) {
-          setCharacter(userCharacter);
-        } else {
-          console.error('No character found for user in this story');
-          setError('No character found for user in this story');
-        }
-
-        const loadedMessages = await loadStoryMessages(id!);
-        //console.log('Loaded messages:', loadedMessages);
-        setMessages(loadedMessages);
-
-        // Set up real-time subscription
-        subscriptionRef.current = subscribeToStoryMessages(
-          id!,
-          (newMessage) => {
-
-            //console.log('newMessage.characterId:', newMessage.characterId); // Corrected casing
-
-            setMessages(prev => {
-              // Check if message already exists
-              if (prev.some(msg => msg.id === newMessage.id)) {
-                console.log('Message already exists:', newMessage.id);
-                return prev;
-              }
-
-              // Enhance message with character details if needed
-              const enhancedMessage = {
-                ...newMessage,
-                character: newMessage.characterId // Corrected casing
-                  ? storyCharactersRef.current.get(newMessage.characterId) // Corrected casing
-                  : undefined
-              };
-
-              // Handle narration for new messages
-              if (narrationEnabledRef.current && enhancedMessage.type === 'narrator') {
-                console.log('Speaking new narrator message');
-                // Small delay to ensure UI updates first
-                setTimeout(() => {
-                  speakText(enhancedMessage.content);
-                }, 100);
-              }
-
-              // Sort messages by timestamp
-              return [...prev, enhancedMessage].sort(
-                (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-              );
-            });
-          },
-          (error) => {
-            console.error('Subscription error:', error);
-            setError(error.message);
-            // Attempt to resubscribe on error
-            if (subscriptionRef.current) {
-              subscriptionRef.current.subscribe();
-            }
-          }
+        storyCharactersRef.current = new Map(loadedStory.characters.map(char => [char.id, char]));
+        setStory(loadedStory);
+        setCharacter(player);
+        history.forEach(message => seen.add(message.id));
+        setMessages(history);
+        unsubscribe = subscribeToStoryMessages(
+          id, receive, err => setConnectionError(err.message), () => setConnectionError('')
         );
       } catch (err) {
-        console.error('Error in StorySession initialization:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load story');
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load story');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
 
-    initialize();
-  }, [id, user]);
+    void getProfile(userId).then(profile => {
+      if (!active || !profile) return;
+      setIsNarrationEnabled(profile.enableAudioNarration ?? false);
+      setAreStoryImagesHidden(!(profile.showImages ?? true));
+    }).catch(() => console.warn('Failed to load preferences'));
+    void initialize();
+    return () => {
+      active = false;
+      unsubscribe?.();
+      sessionManagerRef.current = null;
+      speechTimers.forEach(timer => clearTimeout(timer));
+      stopSpeech();
+    };
+  }, [id, userId]);
 
   async function handleSendMessage(content?: string) {
     const manager = sessionManagerRef.current;
@@ -273,7 +218,7 @@ export default function StorySession() {
   }
 
   async function handleLeaveStory() {
-    if (!character || !story || !user) return;
+    if (!character || !story) return;
 
     const confirmMessage =
       'Are you sure you want to leave this story?\n\n' +
@@ -344,17 +289,12 @@ export default function StorySession() {
   }
 
   if (!story || !character) {
-    const debugInfo = {
-      hasStory: !!story,
-      hasCharacter: !!character,
-    };
-    console.log('StorySession error state:', debugInfo);
     return (
       <div className="min-h-screen flex flex-col">
         <Header />
         <main className="flex-grow flex items-center justify-center">
           <div className="text-red-600">
-            {`Unable to load story session. Debug info: ${JSON.stringify(debugInfo)}`}
+            {error || 'Unable to load story session.'}
           </div>
         </main>
       </div>
@@ -454,6 +394,7 @@ export default function StorySession() {
               </div>
             </div>
 
+            {connectionError && <p role="status">{connectionError}</p>}
             {error && (
               <div role="alert" className="rounded-lg bg-red-50 p-4 text-red-900">
                 {error}
@@ -479,7 +420,7 @@ export default function StorySession() {
           <div className="lg:col-span-1">
             <CharacterList
               characters={story.characters}
-              currentUserId={user!.id}
+              currentUserId={userId}
             />
           </div>
         </div>
