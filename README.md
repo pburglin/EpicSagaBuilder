@@ -105,3 +105,13 @@ Covered flows in `scripts/test-api.mjs`:
 - Clone story into a fresh cast (`clonedFrom` preserved, empty cast)
 - Confirmed restart (unconfirmed rejected `400`, confirmed preserves setup and cast)
 - Archive story & leaderboard aggregation
+
+## Supabase Release & Rollback
+
+- **Self-contained dashboard release script:** `supabase/release/eventfy_v2.sql`
+  - Runs inside one transaction with `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout = '60s'`.
+  - Verifies expected v1 tables (`users`, `stories`, `characters`, `story_messages`, `karma_points`, `story_rounds`, `user_invites`), migration `0014`–`0020` columns, and v1 RPC functions; aborts if unexpected tables exist (wrong project), if v2 is already installed, or if data exceeds the small-DB safety limits (250,000 rows / 256 MB).
+  - Creates restricted non-exposed schema `eventfy_backup_v1` with snapshots of all 7 public Eventfy tables plus policies, table grants, and routine privileges (no `auth.*` secrets copied), revoking `PUBLIC`, `anon`, and `authenticated`.
+  - Verifies source vs backup row counts in the same transaction, applies the exact body of `supabase/migrations/0021_eventfy_v2.sql`, runs an `anon` `eventfy_read(NULL)` smoke check, and outputs final counts with distinctive marker `EVENTFY_V2_RELEASE_COMPLETE`.
+- **Rollback companion:** `supabase/rollback/0021_restore_v1_writes.sql` (restores v1 write access while keeping private-story read policies and `eventfy_backup_v1` intact).
+- **Local PGlite rehearsal:** `PGLITE_MODULE=<path-to-pglite> node scripts/test-release.mjs`
