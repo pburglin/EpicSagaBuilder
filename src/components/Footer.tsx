@@ -1,24 +1,30 @@
+import { cloud } from '../lib/cloud';
 import { Link } from 'react-router-dom';
+import { EventfyMark } from './EventfyMark';
 
-export default function Footer() {
+export function Footer() {
   return (
-    <footer className="bg-gray-50 dark:bg-gray-800 border-t dark:border-gray-700">
-      <div className="max-w-7xl mx-auto py-12 px-4 sm:px-6 lg:px-8">
-        <nav className="flex justify-center space-x-6">
-          <Link to="/faq" className="text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200">FAQ</Link>
-          <Link to="/terms" className="text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200">Terms of Use</Link>
-          <a 
-            href="https://github.com/pburglin/EpicSagaBuilder"
-            target="_blank" 
-            rel="noopener noreferrer"
-            className="text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
-          >
-            GitHub
-          </a>
+    <footer className="border-t border-night-700/80 bg-night-950 text-steel-400">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs tracking-wide">
+        <div className="flex items-center gap-2.5 text-parchment-200">
+          <EventfyMark className="h-5 w-5" />
+          <span className="font-display tracking-[0.16em] text-sm">EVENTFY</span>
+          {!cloud && <span className="text-steel-400 border-l border-night-600 pl-2.5">Local demo build</span>}
+        </div>
+        <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-6">
+          <Link to="/stories" className="hover:text-gold-300 transition-colors min-h-[44px] inline-flex items-center">
+            Adventures
+          </Link>
+          <Link to="/leaderboard" className="hover:text-gold-300 transition-colors min-h-[44px] inline-flex items-center">
+            Rankings
+          </Link>
+          <Link to="/faq" className="hover:text-gold-300 transition-colors min-h-[44px] inline-flex items-center">
+            Guide
+          </Link>
+          <Link to="/terms" className="hover:text-gold-300 transition-colors min-h-[44px] inline-flex items-center">
+            Terms
+          </Link>
         </nav>
-        <p className="mt-8 text-center text-gray-500 dark:text-gray-400">
-          © {new Date().getFullYear()} Epic Saga Builder. All rights reserved.
-        </p>
       </div>
     </footer>
   );

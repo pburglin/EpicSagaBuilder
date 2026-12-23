@@ -23,6 +23,7 @@ export type Database = {
       users: Table<{
         id: string;
         username: string;
+        bio: string;
         avatar_url: string | null;
         created_at: string;
         theme_preference: 'dark' | 'light' | null;
@@ -85,6 +86,9 @@ export type Database = {
     };
     Views: Record<never, never>;
     Functions: {
+      eventfy_read: Rpc<{sid: string | null}, Json>;
+      eventfy_write: Rpc<{op:string;sid:string|null;payload:Json}, Json>;
+      eventfy_rankings: Rpc<Record<never,never>, import('./index').LeaderboardEntry[]>;
       increment_story_authors: Rpc<{ story_id: string }>;
       decrement_story_authors: Rpc<{ story_id: string }>;
       archive_character: Rpc<{ character_id: string }>;

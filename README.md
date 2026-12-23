@@ -1,280 +1,117 @@
-# Epic Saga Builder
+# Eventfy v2 — Collaborative Literary Adventures
 
-[![Website Status](https://img.shields.io/website?url=https%3A%2F%2Feventfy.com)](https://eventfy.com)
+## Hosted mode on Netlify
 
-Epic Saga Builder is a collaborative storytelling platform where players and AI work together to create immersive fantasy adventures. The platform combines human creativity with AI-powered narration to create unique, dynamic stories that evolve based on player actions.
+V2 uses the original Supabase project when both `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are set. The browser uses Supabase Auth and Realtime. Postgres stores accounts, stories, characters, messages and karma in the v1 tables. No import from the demo JSON store runs. Leaving both values empty selects the standalone demo. Netlify builds reject missing Supabase settings.
 
-You can visit and give the project a try here: (https://eventfy.com)
+### Multiple narration providers
 
-## Features
+Copy the commented examples in `.env.example` into `.env` for local Node play, or set them in Netlify Functions for hosted play. Restart Node or redeploy after editing. Choose OpenAI-compatible chat completions endpoints you trust with story content. A localhost endpoint only works when the model is reachable from the server running narration.
 
-- **Collaborative Storytelling**: Multiple players can join stories and shape the narrative together
-- **AI-Powered Narration**: Advanced language models provide dynamic responses to player actions
-- **Rich Character Creation**: Create detailed characters with unique backgrounds and abilities
-- **Real-time Updates**: See story developments as they happen
-- **Responsive Design**: Works seamlessly on desktop and mobile devices
+- Set `VITE_LLM1_API_ENDPOINT`, `VITE_LLM1_MODEL_NAME` and optionally `LLM1_API_KEY`. Repeat for any positive profile number. Gaps are allowed. Use the server-only key name when possible. `VITE_LLM1_API_KEY` is accepted for compatibility. A profile never inherits a different profile's API key.
+- Override `MAX_TOKENS`, `MAX_HISTORY`, `SYSTEM_PROMPT`, `STORY_TEMPERATURE`, `SUMMARY_TOKENS`, `SUMMARY_TEMPERATURE` and `TIMEOUT_MS` with the same numbered prefix. Unnumbered settings supply defaults. History counts prior messages, with zero excluding them.
+- With no numbered endpoints, the legacy `VITE_LLM_*` and Mistral configuration works as before. Once a numbered endpoint is enabled, only numbered providers participate. Include the old provider as a numbered profile to keep it in the rotation.
+- Start in numeric order. HTTP 429 moves the same request to the next available profile. Each process remembers the last successful profile and skips limited profiles until Retry-After expires (30 seconds by default). Netlify instances have separate cooldowns and cold starts reset them. Other HTTP errors do not trigger rotation.
+- If all profiles are limited, hosted play returns 429 with the earliest retry time and local play uses offline narration. The same routing covers summaries and finales. Hosted summaries run when all profiles support at least 24 messages of history.
 
-## Screenshots
+Run `npm run test:providers` for simulated provider and Netlify checks.
 
-![Landing Page](ESB1.png)
+### Upgrade from v1
 
-![Story List](ESB2.png)
+1. Back up the database and rehearse on a staging copy through migration 0020. Apply **only** `supabase/migrations/0021_eventfy_v2.sql` once as the database owner. Do not replay the historical files. Both 0012 and 0013 define `story_rounds`. The fixture uses the newer definition.
+2. Review legacy stories with `created_by is null`. V2 never assigns an owner automatically. Host controls require a verified owner. Private stories are limited to their owner, active cast and redeemed invite holders. A private story without any of these needs manual owner reconciliation. V1 active and completed statuses survive. New phases are stored separately.
+3. In Netlify, expose the original Supabase URL and anon key to **Builds and Functions**. Keep `VITE_INVITE_CODE_MODE`, `VITE_DEFAULT_CHARACTER_IMAGE` and `VITE_IMAGE_PROMPT_MAX_CHARS` available to Builds. Use the public anon key only. No service role key is needed.
+4. Provide `VITE_USE_MOCK_LLM` and all original `VITE_LLM_*` variables to **Functions**. The narrator prefers `LLM_API_KEY`, accepts the old `VITE_LLM_API_KEY` and falls back to `MISTRAL_API_KEY`. Rotate any key previously embedded by v1. Vite exposes only the client settings listed in vite.config.ts. Public narration can load Pollinations art when artwork is enabled. Private story text is excluded from image requests.
+5. Use a deploy preview pointed at staging. Include its origin in the Supabase Auth redirect allowlist. Confirm sign-in, registration, existing stories and preferences, two-browser realtime updates, private invites, an actual narrated turn, art and PDF export. Confirm the stories table is enabled in the Realtime publication. The migration adds it if the publication exists. Use Netlify Dev for local hosted testing because plain Vite does not serve Functions.
+6. Coordinate production migration and deployment in one maintenance window. Migration 0021 restricts direct writes and legacy RPCs, so **v1 cannot keep writing after migration**. It adds three tables, extra columns, access policies, RPCs and an account invite trigger. Account codes still use v1 user_invites and its client-side signup mode. That mode alone does not enforce closed registration at the Auth API.
 
-![Story Session in Progress](ESB3.png)
+### Rollback
 
-## Solution Architecture
+To return to v1, pause writes, restore the v1 frontend and apply `supabase/rollback/0021_restore_v1_writes.sql` before reopening traffic. This restores authenticated v1 write permissions including its weaker RPC checks. It preserves v2 data and private read policies. V1 does not understand v2-only phases or votes. Before returning to v2 reapply the REVOKE statements for direct writes and legacy RPCs from 0021, without rerunning the migration.
 
-### Overview
+### Hosted tests
 
-Epic Saga Builder follows a modern web application architecture with these key components:
+Run `node scripts/test-narrate.mjs` for simulated provider and auth checks. Run `node scripts/test-upgrade.mjs` with @electric-sql/pglite 0.3.14 installed separately or set PGLITE_MODULE to its absolute dist/index.js path. It creates an isolated database, applies the v1 fixture and upgrade, exercises the bundled frontend adapter, and checks rollback. Neither test needs production credentials.
 
-1. **Frontend Layer**
-   - React-based SPA with TypeScript
-   - Real-time updates using Supabase Realtime
-   - Responsive UI with Tailwind CSS
-   - Client-side routing with React Router
+## Standalone demo architecture
 
-2. **Backend Services**
-   - Supabase for database and authentication
-   - LLM service (GPT4All locally or a SaaS LLM like OpenAI, DeepSeek etc in production)
-   - Real-time messaging system
+- **Frontend**: React 19, strict TypeScript, Vite 8, Tailwind CSS, React Router 7, `@react-pdf/renderer`, Lucide icons.
+- **The Night Watch** uses a compass crest, moonlit painted landscapes and amber controls. Cinzel titles, DM Sans controls and EB Garamond narration load locally. See ART-DIRECTION.md and .agents/SOURCES.md for the design brief and skill revisions.
+- **Local Loopback Server (`server/`)**: Node HTTP server strictly bound to `127.0.0.1` (refuses non-loopback `HOST`).
+  - Atomic JSON file persistence in ignored `data/eventfy-store.json` (`DATA_DIR` configurable).
+  - Scoped Server-Sent Events (`/api/stories/:id/events`) cleaned up on navigation.
+  - Server-enforced privacy, capacity limits, duplicate-character guard, host-only controls, completion votes, peer-only karma, and idempotent `clientActionId` action processing (survives reload, double-click, racing clients, and retry after `429`).
+- **Narrator Engine (`server/narrator.mjs`)**:
+  - Context-aware **offline literary narrator** enabled by default (no credentials required).
+  - Optional server-side provider rotation with one local retry for timeouts or 5xx responses.
+  - `IMAGE_SERVICE_ENABLED` is currently a **health-endpoint flag only** (strictly `false` by default; no external image generation provider is implemented in this local build). All story covers use local WebP illustrations selected by world or theme and portraits use hashed solid-color monogram fallbacks.
+  - Zero secrets in client assets.
 
-3. **Data Storage**
-   - PostgreSQL database (managed by Supabase)
-   - Row Level Security for data protection
-   - Real-time subscriptions for live updates
+## Launch the standalone demo
 
-### Key Components
-
-```mermaid
-graph TD
-    A[Web Client] --> B[React Frontend]
-    B --> C[Supabase Client]
-    B --> D[LLM Client]
-    C --> E[Supabase Backend]
-    D --> F[LLM Service]
-    E --> G[PostgreSQL]
-    E --> H[Auth Service]
-    E --> I[Realtime Service]
+```sh
+npm install
+npm run build
+npm start
 ```
 
-### Data Flow
+Open **http://127.0.0.1:4173** in your browser.
 
-1. User actions trigger state changes in React components
-2. Data mutations are sent to Supabase
-3. Real-time subscriptions notify all connected clients
-4. LLM service processes story actions and generates narrations
-5. Updates are broadcasted to all story participants
+For frontend HMR development alongside the local server:
 
-## Important Project Files
+```sh
+# Terminal 1
+npm run dev:server
 
-### Core Application Files
-
-- `src/App.tsx` - Main application component and routing setup
-- `src/contexts/AuthContext.tsx` - Authentication context provider
-- `src/lib/supabase.ts` - Supabase client configuration
-
-### Story Management
-
-- `src/lib/session-manager.ts` - Manages story sessions and player actions
-- `src/lib/story-service.ts` - Story-related database operations
-- `src/lib/character-service.ts` - Character management operations
-
-### LLM Integration
-
-- `src/lib/llm.ts` - LLM service integration
-- `src/lib/llm-factory.ts` - Factory for LLM service creation
-- `src/lib/llm-prompts.ts` - System prompts and templates
-- `src/lib/mock-llm.ts` - Mock LLM for development
-
-### Key Components
-
-- `src/components/StoryConsole.tsx` - Main story interaction interface
-- `src/components/StoryMessage.tsx` - Message display component
-- `src/components/CharacterList.tsx` - Character roster display
-- `src/components/AuthModal.tsx` - Authentication interface
-
-### Database Schema
-
-The database structure is defined in migration files under `supabase/migrations/`:
-
-- Users table: Player accounts and profiles
-- Stories table: Story metadata and settings
-- Characters table: Character data and relationships
-- Story Messages table: Story progression and interactions
-
-## Local Development Setup
-
-### Prerequisites
-
-1. Node.js 22.13+ (Node 24 LTS recommended) and npm
-2. GPT4All with a LLM model (tested with "Llama 3.2 3B Instruct") or a SaaS LLM like Open AI, DeepSeek, Google AI etc
-3. Supabase account (free tier works fine)
-4. Git (optional, for version control)
-
-### Step 1: Install GPT4All
-
-1. Download GPT4All from [https://gpt4all.io](https://gpt4all.io)
-2. Install and run GPT4All
-3. Download the "Llama 3.2 3B Instruct" model
-4. Enable "Local API Server" in settings and set port to 4891
-
-### Step 2: Clone and Setup Project
-
-```bash
-# Clone repository
-git clone https://github.com/pburglin/EpicSagaBuilder
-cd EpicSagaBuilder
-
-# Install dependencies
-npm ci
-
-# Copy environment file
-cp .env.example .env
-```
-
-### Step 3: Configure Environment Variables
-
-Edit `.env` file:
-
-```env
-VITE_SUPABASE_URL=your_supabase_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-# Set VITE_USE_MOCK_LLM to false to integrate with a LLM API
-VITE_USE_MOCK_LLM=true
-VITE_LLM_API_ENDPOINT=http://localhost:4891/v1/chat/completions
-VITE_LLM_MAX_TOKENS=128
-VITE_LLM_MODEL_NAME="Llama 3.2 3B Instruct"
-VITE_LLM_MAX_HISTORY=10
-VITE_LLM_SYSTEM_PROMPT="You are a skilled RPG game master..."
-```
-
-### Step 4: Setup Database
-
-1. Create a new Supabase project
-2. Click "Connect to Supabase" button in the app
-3. Run migrations from `supabase/migrations` folder
-
-### Step 5: Run Development Server
-
-```bash
+# Terminal 2
 npm run dev
 ```
 
-Visit `http://localhost:5173` to see the app running.
+## Demo Identities (No Password)
 
-## Cloud Deployment Guide
+Sessions are stored per browser tab (`X-Eventfy-Session` in `sessionStorage` with HttpOnly cookie fallback), so two tabs can act as two separate authors simultaneously.
 
-### Prerequisites
+| Handle | Display Name | Notes |
+| --- | --- | --- |
+| `elara` | Elara Vance | Host of *The Lanterns of Saltmere*, *The Unbound Herbarium*, and private *The Salt-Vault Ledger* |
+| `thorne` | Thorne Ironbark | Seated in *The Lanterns of Saltmere*; host of completed *Oath of the Broken Bridge* |
+| `mira` | Mira Solis | Host of *Ash & Astrolabe*; co-author of *Oath of the Broken Bridge* |
+| `rowan` | Rowan Ash | Newcomer with no seated characters yet |
 
-1. Account with a cloud platform like Netlify or AWS (tested with Netlify free tier)
-2. Domain name (optional, but recommended)
+Seeded private story invitation code for **The Salt-Vault Ledger** (`/stories/story-salt-vault`): `SALTVAULT-26`.
 
-Next steps assume AWS. It is easier to set it up with Netlify.
-
-### Step 1: Setup AWS Resources
-
-1. Create an S3 bucket for static hosting
-2. Configure CloudFront distribution
-3. Setup Route53 if using custom domain
-
-### Step 2: Configure LLM Integration
-
-1. Create account with a SaaS LLM like OpenAI API, DeekSeek, Google AI etc
-2. Generate API key
-3. Update environment variables:
-
-```env
-VITE_LLM_API_ENDPOINT=https://api.openai.com/v1/chat/completions
-VITE_LLM_API_KEY=your_openai_api_key
-VITE_LLM_MODEL_NAME=gpt-3.5-turbo
-```
-
-### Step 3: Deploy Frontend
-
-```bash
-# Build project
-npm run build
-
-# Deploy to S3
-aws s3 sync dist/ s3://your-bucket-name
-
-# Invalidate CloudFront cache
-aws cloudfront create-invalidation --distribution-id YOUR_DIST_ID --paths "/*"
-```
-
-### Step 4: Setup Supabase Production Project
-
-1. Create new Supabase project for production
-2. Update environment variables with production credentials
-3. Run migrations on production database
-
-## Known Issues and Workarounds
-
-### Local Development CORS Issues
-
-For local development with GPT4All, you'll need to temporarily disable CORS in your browser:
-
-#### Safari:
-1. Open Safari / Settings / Advanced, check "Show features for web developers"
-2. Open Develop / Developer Settings, under Security check "Disable cross-origin restrictions"
-3. Open Safari / Settings for localhost, uncheck "Enable content blockers"
-
-#### Chrome/Edge:
-1. Create a shortcut with target:
-   ```
-   "C:\Program Files\Google\Chrome\Application\chrome.exe" --disable-web-security --user-data-dir="%LOCALAPPDATA%\Google\Chrome\User Data\Testing Profile"
-   ```
-
-#### Firefox:
-1. Type `about:config` in address bar
-2. Set `security.fileuri.strict_origin_policy` to `false`
-
-⚠️ **IMPORTANT**: Only disable CORS for development! Re-enable security features when done testing.
-
-### Production Considerations
-
-For production deployment:
-1. Use a SaaS LLM like OpenAI's API instead of a local LLM
-2. Implement proper authentication for API calls
-3. Setup rate limiting and usage monitoring
-4. Configure proper CORS headers in your API gateway
-
-## Dependencies
-
-### Local Development
-- Node.js 22.13+ (Node 24 LTS recommended)
-- GPT4All with a LLM model (tested with "Llama 3.2 3B Instruct")
-- Supabase (free tier)
-- Modern web browser
-
-### AWS Production
-- OpenAI API account
-- AWS services:
-  - S3
-  - CloudFront
-  - Route53 (optional)
-  - ACM for SSL (optional)
-- Supabase (production tier recommended)
-
-## Support
-
-For issues and feature requests, please create an issue in the GitHub repository (https://github.com/pburglin/EpicSagaBuilder).
-
-## License
-
-This project is licensed under the GNU AFFERO GENERAL PUBLIC LICENSE - see the LICENSE file for details.
-## Regression checks
-
-Run `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` from the project root.
-The functional tests exercise routing, Supabase client requests, realtime payload mapping, mock narration and PDF export. They use fake data.
-
-To exercise the production bundle with simulated browser interactions, install jsdom in an isolated directory. The UI test builds into a temporary folder and uses simulated services.
+## Verification & Test Evidence
 
 ```sh
-ui_deps=$(mktemp -d)
-npm install --prefix "$ui_deps" --ignore-scripts jsdom@31.3.0
-NODE_PATH="$ui_deps/node_modules" npm run test:ui
+npm run typecheck   # 0 errors (strict TypeScript, app + node)
+npm run lint        # 0 errors (1 fast-refresh warning in StoryPDF.tsx)
+npm run build       # Production bundle built to dist/
+npm test            # 19/19 API integration checks passed
+npm run test:ui     # All 10 SPA routes, secret scan & seeded privacy passed
 ```
 
-For live testing, use a separate Supabase test project and verify authentication, database policies, two simultaneous players, and narration. Keep private API keys out of client-side Vite variables.
+Covered flows in `scripts/test-api.mjs`:
+- Health & image service off by default
+- Isolated demo identities
+- Create public & private stories
+- Atomic join (host play allowed, duplicate character blocked `409`, capacity limit enforced `409`)
+- Private story denial on direct links and export (`403`) + invite-code unlock
+- Host-only start (`403` for non-host)
+- Durable `clientActionId`, simulated `429` retry, and racing idempotency (one submission → one consequence)
+- Persistence across server reload/restart
+- Multi-player actions & peer-only karma (`400` on self-karma)
+- Completion votes, host-only Finale generation, and read-only lock (`409`)
+- Export whole transcript (`mode=full`) and narration only (`mode=narration`)
+- Clone story into a fresh cast (`clonedFrom` preserved, empty cast)
+- Confirmed restart (unconfirmed rejected `400`, confirmed preserves setup and cast)
+- Archive story & leaderboard aggregation
+
+## Supabase Release & Rollback
+
+- **Self-contained dashboard release script:** `supabase/release/eventfy_v2.sql`
+  - Runs inside one transaction with `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout = '60s'`.
+  - Verifies expected v1 tables (`users`, `stories`, `characters`, `story_messages`, `karma_points`, `story_rounds`, `user_invites`), migration `0014`–`0020` columns, and v1 RPC functions; aborts if unexpected tables exist (wrong project), if v2 is already installed, or if data exceeds the small-DB safety limits (250,000 rows / 256 MB).
+  - Creates restricted non-exposed schema `eventfy_backup_v1` with snapshots of all 7 public Eventfy tables plus policies, table grants, and routine privileges (no `auth.*` secrets copied), revoking `PUBLIC`, `anon`, and `authenticated`.
+  - Verifies source vs backup row counts in the same transaction, applies the exact body of `supabase/migrations/0021_eventfy_v2.sql`, runs an `anon` `eventfy_read(NULL)` smoke check, and outputs final counts with distinctive marker `EVENTFY_V2_RELEASE_COMPLETE`.
+- **Rollback companion:** `supabase/rollback/0021_restore_v1_writes.sql` (restores v1 write access while keeping private-story read policies and `eventfy_backup_v1` intact).
+- **Local PGlite rehearsal:** `PGLITE_MODULE=<path-to-pglite> node scripts/test-release.mjs`
