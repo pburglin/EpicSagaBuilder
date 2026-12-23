@@ -17,6 +17,7 @@ const ART_BY_THEME: Record<string, string> = {
 };
 
 export function getStoryArtUrl(story: Pick<Story, 'id' | 'coverVariant' | 'theme'>): string {
+  if (story.coverVariant?.startsWith('https://')) return story.coverVariant;
   if (story.id === 'story-saltmere') return '/art/saltmere.webp';
   if (story.id === 'story-astrolabe') return '/art/astrolabe.webp';
   if (story.id === 'story-herbarium') return '/art/herbarium.webp';

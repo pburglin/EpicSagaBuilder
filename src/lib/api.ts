@@ -1,3 +1,7 @@
+import { ApiError } from './apiError';
+export { ApiError } from './apiError';
+import { cloud } from './cloud';
+import { hostedApi } from './hostedApi';
 import type { Character, LeaderboardEntry, PendingActionRecord, Story, StoryInvite, StoryMessage, User } from '../types';
 
 const SESSION_KEY = 'eventfy_tab_session_token';
@@ -16,27 +20,6 @@ export function setSessionToken(token: string | null): void {
     else window.sessionStorage.removeItem(SESSION_KEY);
   } catch {
     // ignore
-  }
-}
-
-export class ApiError extends Error {
-  status: number;
-  code?: string;
-  retryable?: boolean;
-  retryAfterSeconds?: number;
-  data?: unknown;
-
-  constructor(
-    message: string,
-    status: number,
-    extra?: { code?: string; retryable?: boolean; retryAfterSeconds?: number; data?: unknown }
-  ) {
-    super(message);
-    this.status = status;
-    this.code = extra?.code;
-    this.retryable = extra?.retryable;
-    this.retryAfterSeconds = extra?.retryAfterSeconds;
-    this.data = extra?.data;
   }
 }
 
@@ -75,7 +58,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
-export const api = {
+export const localApi = {
   getMe: () => request<{ user: User | null }>('/api/me'),
   getDemoAccounts: () => request<{ accounts: User[] }>('/api/demo-accounts'),
   signInDemo: async (handle: string) => {
@@ -234,3 +217,5 @@ export const api = {
       exportedAt: string;
     }>(`/api/stories/${encodeURIComponent(storyId)}/export?mode=${mode}`),
 };
+
+export const api: typeof localApi = cloud ? hostedApi(cloud) : localApi;

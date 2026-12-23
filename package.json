@@ -5,14 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:server": "node server/index.mjs",
-    "start": "node server/index.mjs",
+    "dev:server": "node --env-file-if-exists=.env server/index.mjs",
+    "start": "node --env-file-if-exists=.env server/index.mjs",
     "build": "vite build",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "test": "node scripts/test-api.mjs",
+    "test:providers": "node scripts/test-providers.mjs && node scripts/test-narrate.mjs",
     "test:ui": "node scripts/test-smoke.mjs",
-    "preview": "node server/index.mjs"
+    "preview": "node --env-file-if-exists=.env server/index.mjs"
   },
   "dependencies": {
     "@fontsource/cinzel": "^5.3.1",
@@ -22,7 +23,8 @@
     "lucide-react": "^1.95.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.8"
+    "react-router-dom": "^7.18.8",
+    "@supabase/supabase-js": "2.121.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",

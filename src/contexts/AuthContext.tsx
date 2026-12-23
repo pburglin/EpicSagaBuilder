@@ -1,3 +1,4 @@
+import { cloud, authenticate } from '../lib/cloud';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '../types';
@@ -10,6 +11,7 @@ interface AuthContextValue {
   authModalOpen: boolean;
   openAuthModal: (afterAuth?: (user: User) => void) => void;
   closeAuthModal: () => void;
+  signInEmail: (email:string,password:string,register:boolean,code:string)=>Promise<void>;
   signInDemo: (handle: string) => Promise<User>;
   signInGuest: (displayName: string) => Promise<User>;
   signOut: () => Promise<void>;
@@ -40,6 +42,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refreshUser();
+    const listener = cloud?.auth.onAuthStateChange(event=>{
+      if(event==='SIGNED_OUT') setUser(null);
+      if(event==='SIGNED_IN') window.setTimeout(()=>void refreshUser(),0);
+    });
+    return ()=>listener?.data.subscription.unsubscribe();
   }, [refreshUser]);
 
   const finishAuth = useCallback((u: User) => {
@@ -101,6 +108,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authModalOpen,
         openAuthModal,
         closeAuthModal,
+        async signInEmail(email,password,register,code) {
+          await authenticate(email,password,register,code);
+          const {user}=await api.getMe();
+          if(!user) throw new Error('Could not load account.');
+          finishAuth(user);
+        },
         signInDemo,
         signInGuest,
         signOut,

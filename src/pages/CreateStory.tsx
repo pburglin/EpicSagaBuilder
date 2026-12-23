@@ -247,7 +247,7 @@ export default function CreateStory() {
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
             <span className="text-xs text-steel-400">
-              {user ? `Hosting as ${user.displayName}` : 'You will pick a demo player next.'}
+              {user ? `Hosting as ${user.displayName}` : 'Sign in to host this adventure.'}
             </span>
             <button type="submit" disabled={busy} className="btn-amber">
               {busy ? 'Opening…' : 'Open chronicle'}

@@ -1,3 +1,4 @@
+import { cloud } from '../lib/cloud';
 import { Link } from 'react-router-dom';
 import { EventfyMark } from './EventfyMark';
 
@@ -8,7 +9,7 @@ export function Footer() {
         <div className="flex items-center gap-2.5 text-parchment-200">
           <EventfyMark className="h-5 w-5" />
           <span className="font-display tracking-[0.16em] text-sm">EVENTFY</span>
-          <span className="text-steel-400 border-l border-night-600 pl-2.5">Local demo build</span>
+          {!cloud && <span className="text-steel-400 border-l border-night-600 pl-2.5">Local demo build</span>}
         </div>
         <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-6">
           <Link to="/stories" className="hover:text-gold-300 transition-colors min-h-[44px] inline-flex items-center">

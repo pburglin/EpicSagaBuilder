@@ -1,3 +1,4 @@
+import { cloud } from '../lib/cloud';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -142,6 +143,30 @@ export default function StorySession() {
   useEffect(() => {
     if (!id || privateLocked || loading) return;
     let disposed = false;
+    if (cloud) {
+      const db=cloud;
+      let version=0;
+      const sync=async()=>{
+        const current=++version;
+        try {
+          const next=await api.getStory(id);
+          if(disposed || current!==version) return;
+          setStory(next.story);
+          setCharacters(next.characters);
+          setMessages(next.messages);
+        } catch {
+          if(!disposed) setLiveStatus('offline');
+        }
+      };
+      const channel=db.channel('story-'+id+'-'+crypto.randomUUID())
+        .on('postgres_changes',{event:'UPDATE',schema:'public',table:'stories',filter:'id=eq.'+id},()=>void sync())
+        .subscribe(status=>{
+          if(disposed) return;
+          setLiveStatus(status==='SUBSCRIBED'?'live':'offline');
+          if(status==='SUBSCRIBED') void sync();
+        });
+      return ()=>{disposed=true;void db.removeChannel(channel);};
+    }
     const token = getSessionToken();
     const qs = token ? `?session=${encodeURIComponent(token)}` : '';
     const es = new EventSource(`/api/stories/${encodeURIComponent(id)}/events${qs}`);
@@ -561,6 +586,11 @@ export default function StorySession() {
                         <div className="font-prose text-[1.14rem] leading-[1.82] text-parchment-100 whitespace-pre-line">
                           {msg.content}
                         </div>
+                        {cloud && showSceneArt && !story.isPrivate && (
+                          <img loading="lazy" referrerPolicy="no-referrer" alt="" className="w-full rounded"
+                            src={'https://image.pollinations.ai/prompt/'+encodeURIComponent(story.imageStyle+' '+msg.content.slice(0,Number(import.meta.env.VITE_IMAGE_PROMPT_MAX_CHARS)||1024))}
+                            onError={e=>{e.currentTarget.hidden=true;}} />
+                        )}
                         <div className="flex items-center justify-between text-xs text-steel-400 pt-1">
                           <span className="inline-flex items-center gap-2">
                             <span className="tracking-wide">{msg.isFinale ? 'Ending' : 'Narrator'}</span>

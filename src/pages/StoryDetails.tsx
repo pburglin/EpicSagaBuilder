@@ -390,7 +390,7 @@ export default function StoryDetails() {
                     </div>
                     {invites.map((inv) => (
                       <div key={inv.id} className="text-xs bg-night-950 border border-night-600 px-3 py-2 flex items-center justify-between">
-                        <code className="text-gold-300 tracking-wider">{inv.code}</code>
+                        <code className="text-gold-300 break-all mr-2">{inv.code}</code>
                         <span className="text-steel-400">{inv.uses}/{inv.maxUses}</span>
                       </div>
                     ))}

@@ -1,3 +1,4 @@
+import { cloud } from '../lib/cloud';
 import { useEffect, useState } from 'react';
 import { Layout } from '../components/Layout';
 import { FallbackImage } from '../components/FallbackImage';
@@ -36,10 +37,10 @@ export default function Profile() {
         <div className="max-w-md mx-auto px-4 py-24 text-center space-y-5">
           <h1 className="font-display text-3xl text-parchment-50">Your desk</h1>
           <p className="font-prose text-lg text-steel-300">
-            Pick a demo player to see your characters and saved chronicles.
+            Sign in to see your characters and saved chronicles.
           </p>
           <button type="button" onClick={() => openAuthModal()} className="btn-amber">
-            Choose a player
+            {cloud ? 'Sign in' : 'Choose a player'}
           </button>
         </div>
       </Layout>
@@ -63,7 +64,7 @@ export default function Profile() {
             <div>
               <h1 className="font-display text-3xl text-parchment-50">{user.displayName}</h1>
               <p className="text-xs text-steel-400 mt-0.5">
-                {user.isDemo ? 'Local demo player' : 'Local guest player'} ·{' '}
+                {cloud ? 'Eventfy account' : user.isDemo ? 'Local demo player' : 'Local guest player'} ·{' '}
                 <span className="text-gold-400">{user.karmaBalance} karma pts</span>
               </p>
             </div>

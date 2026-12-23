@@ -1,3 +1,4 @@
+import { cloud, inviteMode } from '../lib/cloud';
 import { useState } from 'react';
 import { X, Check } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -5,11 +6,13 @@ import { FallbackImage } from './FallbackImage';
 import { EventfyMark } from './EventfyMark';
 
 export function AuthModal() {
-  const { authModalOpen, closeAuthModal, demoAccounts, signInDemo, signInGuest, user } = useAuth();
+  const { authModalOpen, closeAuthModal, demoAccounts, signInEmail, signInDemo, signInGuest, user } = useAuth();
   const [guestName, setGuestName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [register,setRegister] = useState(false);
+  const field = 'w-full p-3 border border-night-600 bg-night-950 text-parchment-100';
   if (!authModalOpen) return null;
 
   const handleDemo = async (handle: string) => {
@@ -54,7 +57,7 @@ export function AuthModal() {
                 Take your seat
               </h2>
               <p className="text-xs text-steel-400 mt-0.5">
-                Pick a local demo player. Each browser tab keeps its own seat.
+                {cloud ? 'Use your Eventfy account.' : 'Pick a local demo player. Each browser tab keeps its own seat.'}
               </p>
             </div>
           </div>
@@ -75,6 +78,27 @@ export function AuthModal() {
             </div>
           )}
 
+          {cloud ? (
+            <form className="space-y-4" onSubmit={async e=>{
+              e.preventDefault();
+              const form=new FormData(e.currentTarget);
+              setBusy(true);
+              setError(null);
+              try {
+                await signInEmail(String(form.get('email')).trim(),String(form.get('password')),register,String(form.get('code')||'').trim());
+              } catch(err) {
+                setError(err instanceof Error?err.message:'Sign-in failed.');
+              } finally {setBusy(false);}
+            }}>
+              <label className="block">Email<input className={field} name="email" type="email" autoComplete="email" required /></label>
+              <label className="block">Password<input className={field} name="password" type="password" autoComplete={register?'new-password':'current-password'} required /></label>
+              {register && inviteMode!=='none' && <label className="block">Account invite code<input className={field} name="code" required /></label>}
+              <button className="btn-amber w-full" disabled={busy}>{register?'Create account':'Sign in'}</button>
+              <button className="text-gold-400" type="button" disabled={busy} onClick={()=>{setRegister(!register);setError(null);}}>
+                {register?'Already registered? Sign in':'Create an account'}
+              </button>
+            </form>
+          ) : <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {demoAccounts.map((acc) => {
               const current = user?.id === acc.id;
@@ -128,6 +152,7 @@ export function AuthModal() {
               </button>
             </div>
           </form>
+          </>}
         </div>
       </div>
     </div>

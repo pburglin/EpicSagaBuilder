@@ -1,3 +1,4 @@
+import { cloud } from '../lib/cloud';
 import { useEffect, useState } from 'react';
 import { Award, Feather, BookOpen } from 'lucide-react';
 import { Layout } from '../components/Layout';
@@ -57,7 +58,7 @@ export default function Leaderboard() {
                           <FallbackImage alt={entry.displayName} seed={entry.handle} className="w-9 h-9 rounded-full" />
                           <div>
                             <div className="font-medium text-parchment-100">{entry.displayName}</div>
-                            <div className="text-xs text-steel-400">{entry.isDemo ? 'Demo player' : 'Guest player'}</div>
+                            <div className="text-xs text-steel-400">{cloud ? 'Author' : entry.isDemo ? 'Demo player' : 'Guest player'}</div>
                           </div>
                         </div>
                       </td>

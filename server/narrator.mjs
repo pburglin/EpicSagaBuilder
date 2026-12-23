@@ -1,20 +1,4 @@
-// Context-aware offline literary narrator + optional server-only Mistral Small integration.
-// Never reads client-exposed env vars or writes secrets into client responses.
-
-const DEFAULT_MISTRAL_ENDPOINT = 'https://api.mistral.ai/v1/chat/completions';
-const DEFAULT_MISTRAL_MODEL = 'mistral-small-latest';
-const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 30_000;
-
-let mistralCooldownUntil = 0;
-
-function parseRetryAfterMs(headerValue) {
-  if (!headerValue) return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
-  const seconds = Number(headerValue);
-  if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
-  const dateMs = Date.parse(headerValue);
-  if (Number.isFinite(dateMs) && dateMs > Date.now()) return dateMs - Date.now();
-  return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
-}
+import { complete, profiles, historyFor } from './providers.mjs';
 
 function pick(list, seed) {
   let h = 0;
@@ -121,132 +105,29 @@ export function buildOfflineFinale({ story, characters, messages }) {
   return `Finale — After ${actionCount} turning point${actionCount === 1 ? '' : 's'} in ${story.title}, the work of ${castNames} comes to rest.\n\n${quest.charAt(0).toUpperCase()}${quest.slice(1)} now stands settled. Lamps dim, ink dries on the last page, and the chronicle closes for good.`;
 }
 
-async function callMistralSmall(messages, { timeoutMs }) {
-  const apiKey = process.env.MISTRAL_API_KEY;
-  if (!apiKey) return null;
-  if (Date.now() < mistralCooldownUntil) {
-    return null;
-  }
-
-  const endpoint = process.env.MISTRAL_ENDPOINT || DEFAULT_MISTRAL_ENDPOINT;
-  const model = process.env.MISTRAL_MODEL || DEFAULT_MISTRAL_MODEL;
-
-  const attempt = async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+async function narrate(params, finale) {
+  const { story, character, actionText } = params;
+  const pool = profiles();
+  if (pool.length && process.env.VITE_USE_MOCK_LLM !== 'true') {
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: 0.75,
-          max_tokens: 340,
-        }),
-        signal: controller.signal,
-      });
-      if (res.status === 429) {
-        const cooldownMs = parseRetryAfterMs(res.headers.get('retry-after'));
-        mistralCooldownUntil = Date.now() + cooldownMs;
-        const err = new Error(`Mistral rate limited (429); cooling down for ${Math.ceil(cooldownMs / 1000)}s`);
-        err.retryable = false;
-        err.status = 429;
-        throw err;
-      }
-      if (res.status >= 500) {
-        const err = new Error(`Mistral transient error ${res.status}`);
-        err.retryable = true;
-        err.status = res.status;
-        throw err;
-      }
-      if (!res.ok) {
-        throw new Error(`Mistral error ${res.status}`);
-      }
-      const data = await res.json();
-      const text = data?.choices?.[0]?.message?.content?.trim();
-      if (!text) throw new Error('Empty Mistral response');
-      return text;
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  try {
-    return await attempt();
-  } catch (err) {
-    if (err?.status === 429) {
-      throw err;
-    }
-    if (err?.retryable || err?.name === 'AbortError') {
-      return await attempt();
-    }
-    throw err;
-  }
-}
-
-export async function generateNarration(params) {
-  const timeoutMs = Number(process.env.MISTRAL_TIMEOUT_MS || 15000);
-  if (process.env.MISTRAL_API_KEY) {
-    try {
-      const history = params.recentMessages
-        .slice(-10)
-        .map((m) => `${m.characterName}: ${m.content}`)
-        .join('\n\n');
-      const systemPrompt = [
-        'You are the narrator of Eventfy, a shared fantasy novel.',
-        'Keep player agency: describe consequences, concrete detail, and a clear open hook without deciding what another character feels or does next.',
-        'Write 2 short plain prose paragraphs with no markdown headings or emojis.',
-        `Story: ${params.story.title}. Tone: ${params.story.tone}. Quest: ${params.story.mainQuest}.`,
-        params.story.storyMechanics ? `Rules: ${params.story.storyMechanics}.` : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const userPrompt = `Recent transcript:\n${history}\n\n${params.character.name} (${params.character.ancestry} ${params.character.roleClass}) acts:\n"${params.actionText}"\n\nContinue the scene.`;
-      const text = await callMistralSmall(
-        [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-        { timeoutMs }
-      );
-      if (text) return { text, provider: 'mistral-small' };
+      return await complete(pool, profile => {
+        const history = historyFor(finale ? params.messages : params.recentMessages, profile.maxHistory ?? (finale ? 14 : 10))
+          .map(m => m.characterName + ': ' + m.content).join('\n\n');
+        const system = [
+          profile.systemPrompt || 'You narrate a shared fantasy novel. Respect player agency. Write two short prose paragraphs without headings or emojis.',
+          'Story: ' + story.title + '. Tone: ' + story.tone + '. Quest: ' + story.mainQuest,
+          story.storyMechanics,
+        ].filter(Boolean).join(' ');
+        const instruction = finale ? 'Conclude the story in two paragraphs. Start with "Finale — ".' :
+          character.name + ' (' + character.ancestry + ' ' + character.roleClass + ') acts: ' + actionText + '\nContinue the scene.';
+        return [{ role: 'system', content: system }, { role: 'user', content: history + '\n\n' + instruction }];
+      }, { local: true });
     } catch {
-      // Fallback to offline narrator so local play never stalls.
+      // Local play remains available when all profiles are cooling down or unreachable.
     }
   }
-  return { text: buildOfflineNarration(params), provider: 'offline-narrator' };
+  return { text: finale ? buildOfflineFinale(params) : buildOfflineNarration(params), provider: 'offline-narrator' };
 }
 
-export async function generateFinale(params) {
-  const timeoutMs = Number(process.env.MISTRAL_TIMEOUT_MS || 15000);
-  if (process.env.MISTRAL_API_KEY) {
-    try {
-      const history = params.messages
-        .slice(-14)
-        .map((m) => `${m.characterName}: ${m.content}`)
-        .join('\n\n');
-      const text = await callMistralSmall(
-        [
-          {
-            role: 'system',
-            content:
-              'You are the narrator of Eventfy. Write a grounded Finale in 2 short paragraphs bringing the story to a read-only close. Start with "Finale — ". No markdown or emojis.',
-          },
-          {
-            role: 'user',
-            content: `Story: ${params.story.title}\nQuest: ${params.story.mainQuest}\nRecent scenes:\n${history}`,
-          },
-        ],
-        { timeoutMs }
-      );
-      if (text) return { text, provider: 'mistral-small' };
-    } catch {
-      // Fallback below
-    }
-  }
-  return { text: buildOfflineFinale(params), provider: 'offline-narrator' };
-}
+export const generateNarration = params => narrate(params, false);
+export const generateFinale = params => narrate(params, true);

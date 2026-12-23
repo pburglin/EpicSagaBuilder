@@ -1,3 +1,4 @@
+import { profiles } from './providers.mjs';
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -316,7 +317,7 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
         return sendJson(res, 200, {
           ok: true,
           service: 'eventfy-v2-local',
-          narrator: process.env.MISTRAL_API_KEY ? 'mistral-small+offline-fallback' : 'offline-narrator',
+          narrator: profiles().length ? 'llm+offline-fallback' : 'offline-narrator',
           imageServiceEnabled: IMAGE_SERVICE_ENABLED,
           demoAccounts: store.state.users.filter((u) => u.isDemo).map((u) => ({
             id: u.id,
