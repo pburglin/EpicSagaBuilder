@@ -105,7 +105,7 @@ export function buildOfflineFinale({ story, characters, messages }) {
   return `Finale — After ${actionCount} turning point${actionCount === 1 ? '' : 's'} in ${story.title}, the work of ${castNames} comes to rest.\n\n${quest.charAt(0).toUpperCase()}${quest.slice(1)} now stands settled. Lamps dim, ink dries on the last page, and the chronicle closes for good.`;
 }
 
-async function narrate(params, finale) {
+async function narrate(params, finale, options = {}) {
   const { story, character, actionText } = params;
   const pool = profiles();
   if (pool.length && process.env.VITE_USE_MOCK_LLM !== 'true') {
@@ -121,13 +121,18 @@ async function narrate(params, finale) {
         const instruction = finale ? 'Conclude the story in two paragraphs. Start with "Finale — ".' :
           character.name + ' (' + character.ancestry + ' ' + character.roleClass + ') acts: ' + actionText + '\nContinue the scene.';
         return [{ role: 'system', content: system }, { role: 'user', content: history + '\n\n' + instruction }];
-      }, { local: true });
-    } catch {
-      // Local play remains available when all profiles are cooling down or unreachable.
+      }, { local: true, stream: Boolean(options.stream), onDelta: options.onDelta });
+    } catch (err) {
+      // If deltas were already streamed and interrupted, surface the interruption instead of mixing offline text.
+      if (options.stream && err?.emitted) throw err;
     }
   }
-  return { text: finale ? buildOfflineFinale(params) : buildOfflineNarration(params), provider: 'offline-narrator' };
+  const text = finale ? buildOfflineFinale(params) : buildOfflineNarration(params);
+  if (options.stream && options.onDelta) options.onDelta(text);
+  return { text, provider: 'offline-narrator' };
 }
 
 export const generateNarration = params => narrate(params, false);
 export const generateFinale = params => narrate(params, true);
+export const generateNarrationStream = (params, onDelta) => narrate(params, false, { stream: true, onDelta, failOnMidStream: true });
+export const generateFinaleStream = (params, onDelta) => narrate(params, true, { stream: true, onDelta, failOnMidStream: true });

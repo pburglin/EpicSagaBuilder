@@ -4,6 +4,7 @@ import type { Character, Story, StoryMessage, User } from '../types';
 import type { localApi } from './api';
 import { checked } from './cloud';
 import { ApiError } from './apiError';
+import { readSseEvents } from './sseStream';
 
 type Tables = Database['public']['Tables'];
 type Snapshot = Tables['stories']['Row'] & {
@@ -105,21 +106,88 @@ export function hostedApi(db: SupabaseClient<Database>): typeof localApi {
     const data = await getStory(result.id);
     return { ...data, invite: data.invites.find(i => i.id === result.inviteId)!, idempotent: !!result.duplicate };
   }
-  async function narrate(id: string, content: string, finale = false) {
+  async function narrate(
+    id: string,
+    content: string,
+    finale = false,
+    options?: { onDelta?: (text: string) => void; onReset?: () => void }
+  ) {
     const token = (await session())?.access_token;
     if (!token) throw new ApiError('Sign in first', 401);
     const retryHint = finale
       ? 'Could not write the ending. Try again shortly.'
       : 'Your move is saved — retry shortly.';
     let response: Response;
-    let raw: string;
     try {
       response = await fetch('/.netlify/functions/narrate', {
-        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          Accept: options?.onDelta ? 'text/event-stream, application/json' : 'application/json',
+        },
         body: JSON.stringify({ id, content, finale }),
       });
+    } catch {
+      options?.onReset?.();
+      throw new ApiError('Could not reach the narrator. ' + retryHint, 502, {
+        retryable: true,
+      });
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (response.ok && contentType.includes('text/event-stream')) {
+      let doneResult: { narration: string; provider: string; summary?: string } | null = null;
+      try {
+        await readSseEvents<Record<string, unknown>>(response, (event, data) => {
+          if (event === 'delta' && typeof data?.text === 'string' && data.text.length > 0) {
+            options?.onDelta?.(data.text);
+          } else if (event === 'done') {
+            const narration = typeof data?.narration === 'string' ? data.narration.trim() : '';
+            const provider = typeof data?.provider === 'string' ? data.provider.trim() : '';
+            if (!narration || !provider) {
+              throw new ApiError('The narrator sent an incomplete reply. ' + retryHint, 502, { retryable: true });
+            }
+            doneResult = {
+              narration,
+              provider,
+              summary: typeof data?.summary === 'string' ? data.summary : undefined,
+            };
+          } else if (event === 'error') {
+            const status = typeof data?.status === 'number' ? data.status : 502;
+            const retryAfterSeconds = typeof data?.retryAfterSeconds === 'number' ? data.retryAfterSeconds : undefined;
+            const msg = typeof data?.error === 'string' && data.error.trim()
+              ? data.error.trim()
+              : status === 429
+              ? 'All narrators are busy. Retry shortly.'
+              : 'Narrator unavailable. ' + retryHint;
+            throw new ApiError(msg, status, {
+              retryable: status === 429 || status >= 500,
+              retryAfterSeconds,
+            });
+          }
+        });
+      } catch (err) {
+        options?.onReset?.();
+        if (err instanceof ApiError) throw err;
+        throw new ApiError('The narrator stopped before finishing. ' + retryHint, 502, {
+          retryable: true,
+        });
+      }
+      if (!doneResult) {
+        options?.onReset?.();
+        throw new ApiError('The narrator stopped before finishing. ' + retryHint, 502, {
+          retryable: true,
+        });
+      }
+      return doneResult;
+    }
+
+    let raw: string;
+    try {
       raw = await response.text();
     } catch {
+      options?.onReset?.();
       throw new ApiError('Could not reach the narrator. ' + retryHint, 502, {
         retryable: true,
       });
@@ -137,6 +205,7 @@ export function hostedApi(db: SupabaseClient<Database>): typeof localApi {
     }
     const retryAfter = Number(response.headers.get('Retry-After')) || undefined;
     if (!response.ok) {
+      options?.onReset?.();
       const safeMessage =
         typeof data?.error === 'string' && data.error.trim()
           ? data.error.trim()
@@ -153,11 +222,13 @@ export function hostedApi(db: SupabaseClient<Database>): typeof localApi {
     const narration = typeof data?.narration === 'string' ? data.narration.trim() : '';
     const provider = typeof data?.provider === 'string' ? data.provider.trim() : '';
     if (!narration || !provider) {
+      options?.onReset?.();
       throw new ApiError('The narrator sent an incomplete reply. ' + retryHint, 502, {
         retryable: true,
       });
     }
     const summary = typeof data?.summary === 'string' ? data.summary : undefined;
+    if (options?.onDelta) options.onDelta(narration);
     return { narration, provider, summary };
   }
   const noDemo = async (): Promise<never> => { throw new Error('Use email sign-in.'); };
@@ -197,10 +268,12 @@ export function hostedApi(db: SupabaseClient<Database>): typeof localApi {
       const data = await change('join', id, p);
       return { ...data, character: data.characters.find(c => c.id === data.story.myCharacterId)! };
     },
-    async submitAction(id, p) {
+    async submitAction(id, p, options) {
       const current = await getStory(id);
       const find = (m: StoryMessage) => m.clientActionId === p.clientActionId && m.characterId === current.story.myCharacterId;
-      const result = current.messages.some(find) ? { ...current, idempotent: true } : await change('action', id, { ...p, ...await narrate(id, p.content) });
+      const result = current.messages.some(find)
+        ? { ...current, idempotent: true }
+        : await change('action', id, { ...p, ...await narrate(id, p.content, false, options) });
       const actionMessage = result.messages.find(find)!;
       return { ...result, actionMessage, narrationMessage: result.messages.find(m => m.replyToActionId === actionMessage.id) || null };
     },
@@ -209,8 +282,8 @@ export function hostedApi(db: SupabaseClient<Database>): typeof localApi {
       return { message: result.messages.find(m => m.id === messageId)!, karmaBalance: (await profile())!.karmaBalance };
     },
     async voteComplete(id) { const { story } = await change('vote', id); return { story, completionVotes: story.completionVotes }; },
-    async completeStory(id) {
-      const result = await change('complete', id, await narrate(id, '', true));
+    async completeStory(id, options) {
+      const result = await change('complete', id, await narrate(id, '', true, options));
       return { ...result, finale: result.messages.find(m => m.isFinale)! };
     },
     async restartStory(id) { const result = await change('restart', id, { confirm: true }); return { ...result, opening: result.messages[0] }; },

@@ -130,4 +130,96 @@ await assert.rejects(
   () => client.completeStory('s1'),
   (err) => err.status === 504 && err.retryable === true && !/saved/i.test(err.message)
 );
-console.log('Hosted response parsing, HTML timeout, malformed 2xx, finale message, and 429 Retry-After passed');
+
+// Streaming hosted narrate.mjs test: Accept text/event-stream delivers deltas progressively before done
+const enc = new TextEncoder();
+const origFetchForDb = globalThis.fetch;
+globalThis.fetch = async (url, options) => {
+  const target = new URL(url);
+  if (target.hostname === 'model.invalid') {
+    const body = new ReadableStream({
+      async start(controller) {
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"reasoning":"secret"}}]}\n\n'));
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"First "}}]}\n\n'));
+        await new Promise((r) => setTimeout(r, 15));
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"part."},"finish_reason":"stop"}]}\n\n'));
+        controller.enqueue(enc.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  }
+  return origFetchForDb(url, options);
+};
+// Restore db mock for narrate()
+globalThis.fetch = async (url, options) => {
+  const target = new URL(url);
+  if (target.hostname === 'model.invalid') {
+    const body = new ReadableStream({
+      async start(controller) {
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"reasoning":"secret"}}]}\n\n'));
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"First "}}]}\n\n'));
+        await new Promise((r) => setTimeout(r, 15));
+        controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"part."},"finish_reason":"stop"}]}\n\n'));
+        controller.enqueue(enc.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  }
+  switch (target.pathname) {
+    case '/auth/v1/user': return Response.json({ id: 'reader' });
+    case '/rest/v1/stories': return Response.json([{ title: 'Test', status: 'active', created_by: 'host', story_context: '' }]);
+    case '/rest/v1/characters': return Response.json([{ name: 'Hero', user_id: 'reader' }]);
+    case '/rest/v1/story_messages': return Response.json([]);
+    default: throw new Error('Unexpected URL ' + url);
+  }
+};
+const sseRes = await narrate(new Request('https://example.invalid/', {
+  method: 'POST',
+  headers: { Authorization: 'Bearer test-token', Accept: 'text/event-stream' },
+  body: JSON.stringify({ id: 'test', content: 'Open gate' }),
+}));
+assert.equal(sseRes.status, 200);
+assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+const sseText = await sseRes.text();
+assert.ok(!sseText.includes('secret'), 'reasoning deltas must never be forwarded');
+assert.ok(sseText.includes('event: delta') && sseText.includes('First ') && sseText.includes('part.'));
+assert.ok(sseText.includes('event: done'));
+
+// Hosted client interruption clears partial via onReset and never calls DB write RPC
+let resetCalled = false;
+const receivedDeltas = [];
+let rpcWrites = 0;
+const streamClient = hostedApi({
+  auth: { getSession: async () => ({ data: { session: { user: { id: 'reader' }, access_token: 'tok' } } }) },
+  rpc: async (name) => {
+    if (name === 'eventfy_write') { rpcWrites++; throw new Error('must not write partial'); }
+    return {
+      data: [{
+        id: 's1', title: 'Test', description: 'P', main_quest: 'Q', starting_scene: 'S',
+        character_classes: [], character_races: [], max_authors: 4, is_private: false,
+        status: 'active', v2_phase: 'active', created_at: '2026-01-01T00:00:00Z',
+        total: 0, actions: 0, cast: [{ id: 'c1', story_id: 's1', user_id: 'reader', name: 'Hero', race: 'Human', class: 'Scout', description: '', status: 'active', created_at: '2026-01-01T00:00:00Z' }],
+        messages: [], invites: [], votes: [],
+      }],
+    };
+  },
+});
+globalThis.fetch = async () => new Response(
+  enc.encode('event: delta\ndata: {"text":"Partial..."}\n\nevent: error\ndata: {"error":"Interrupted","status":502}\n\n'),
+  { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+);
+await assert.rejects(
+  () => streamClient.submitAction(
+    's1',
+    { clientActionId: 'cid-int', content: 'Look' },
+    { onDelta: (d) => receivedDeltas.push(d), onReset: () => { resetCalled = true; } }
+  ),
+  (err) => err.status === 502 && err.retryable === true
+);
+assert.deepEqual(receivedDeltas, ['Partial...']);
+assert.equal(resetCalled, true, 'must clear partial draft on interruption');
+assert.equal(rpcWrites, 0, 'must never persist partial output to DB');
+
+console.log('Hosted response parsing, HTML timeout, malformed 2xx, finale message, 429 Retry-After, and streaming passed');

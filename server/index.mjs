@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.mjs';
-import { buildOfflineOpening, generateNarration, generateFinale } from './narrator.mjs';
+import { buildOfflineOpening, generateNarration, generateFinale, generateNarrationStream, generateFinaleStream } from './narrator.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -738,6 +738,26 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
 
           // User-scoped idempotency key prevents cross-user collisions/replays
           const idempKey = `${story.id}:${user.id}:${clientActionId}`;
+          const wantsStream = String(req.headers.accept || '').toLowerCase().includes('text/event-stream');
+          let sseOpen = false;
+          const emitSse = (event, data) => {
+            if (!wantsStream) return;
+            if (!sseOpen) {
+              sseOpen = true;
+              res.writeHead(200, {
+                'Content-Type': 'text/event-stream; charset=utf-8',
+                'Cache-Control': 'no-store, no-transform',
+                Connection: 'keep-alive',
+                'X-Accel-Buffering': 'no',
+                'X-Content-Type-Options': 'nosniff',
+              });
+            }
+            try {
+              res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+            } catch {
+              // ignore broken pipe
+            }
+          };
 
           // 1. Await inflight BEFORE checking existingAction so racing requests wait for full narration
           if (inflightActions.has(idempKey)) {
@@ -898,14 +918,42 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
               storyId: story.id,
             });
 
-            // 5. Now await narrator model generation
-            const narration = await generateNarration({
-              story,
-              character: myChar,
-              actionText: content,
-              recentMessages: recentBefore,
-              round,
-            });
+            // 5. Now await narrator model generation (opt-in streaming; never save partial output)
+            let narration;
+            try {
+              narration = wantsStream
+                ? await generateNarrationStream({
+                    story,
+                    character: myChar,
+                    actionText: content,
+                    recentMessages: recentBefore,
+                    round,
+                  }, (text) => emitSse('delta', { text }))
+                : await generateNarration({
+                    story,
+                    character: myChar,
+                    actionText: content,
+                    recentMessages: recentBefore,
+                    round,
+                  });
+            } catch (streamErr) {
+              // Do NOT save partial output; leave pending action recoverable on retry.
+              store.state.pendingActions[idempKey] = {
+                ...store.state.pendingActions[idempKey],
+                status: streamErr?.status === 429 ? 'rate_limited' : 'failed',
+                error: 'The narrator was interrupted. Retry your move safely.',
+                updatedAt: new Date().toISOString(),
+              };
+              await store.persist();
+              return {
+                status: streamErr?.status === 429 ? 429 : 502,
+                body: {
+                  error: streamErr?.status === 429 ? 'All narrators are busy. Retry shortly.' : 'The narrator was interrupted. Retry your move safely.',
+                  retryable: true,
+                  retryAfterSeconds: streamErr?.retryAfterSeconds,
+                },
+              };
+            }
 
             const narrNow = new Date().toISOString();
             const narrationMessage = {
@@ -952,6 +1000,15 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           inflightActions.set(idempKey, work);
           try {
             const result = await work;
+            if (sseOpen) {
+              if (result.status >= 200 && result.status < 300) {
+                emitSse('done', result.body);
+              } else {
+                emitSse('error', { status: result.status, ...result.body });
+              }
+              res.end();
+              return;
+            }
             return sendJson(res, result.status, result.body, result.headers || {});
           } finally {
             inflightActions.delete(idempKey);
@@ -986,13 +1043,43 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
           if (story.createdBy !== user.id) {
             return sendJson(res, 403, { error: 'Only the host can complete this story.' });
           }
+          const wantsStream = String(req.headers.accept || '').toLowerCase().includes('text/event-stream');
+          let sseOpen = false;
+          const emitSse = (event, data) => {
+            if (!wantsStream) return;
+            if (!sseOpen) {
+              sseOpen = true;
+              res.writeHead(200, {
+                'Content-Type': 'text/event-stream; charset=utf-8',
+                'Cache-Control': 'no-store, no-transform',
+                Connection: 'keep-alive',
+                'X-Accel-Buffering': 'no',
+                'X-Content-Type-Options': 'nosniff',
+              });
+            }
+            try {
+              res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+            } catch {
+              // ignore broken pipe
+            }
+          };
           const result = await runStoryExclusive(story.id, async () => {
             if (story.status === 'completed') {
               return { status: 409, body: { error: 'Story is already completed.' } };
             }
             const cast = store.state.characters.filter((c) => c.storyId === story.id);
             const msgs = store.state.messages.filter((m) => m.storyId === story.id);
-            const finale = await generateFinale({ story, characters: cast, messages: msgs });
+            let finale;
+            try {
+              finale = wantsStream
+                ? await generateFinaleStream({ story, characters: cast, messages: msgs }, (text) => emitSse('delta', { text }))
+                : await generateFinale({ story, characters: cast, messages: msgs });
+            } catch {
+              return {
+                status: 502,
+                body: { error: 'Could not write the ending. Try again shortly.', retryable: true },
+              };
+            }
             const now = new Date().toISOString();
             const finaleMsg = {
               id: id('msg'),
@@ -1021,6 +1108,15 @@ export async function createEventfyServer({ dataDir = DATA_DIR, allowTestHeaders
             broadcast(story.id, 'story_updated', { story: storySummary(story, null) });
             return { status: 200, body: { story: storySummary(story, user), finale: decorateMessage(finaleMsg, user) } };
           });
+          if (sseOpen) {
+            if (result.status >= 200 && result.status < 300) {
+              emitSse('done', result.body);
+            } else {
+              emitSse('error', { status: result.status, ...result.body });
+            }
+            res.end();
+            return;
+          }
           return sendJson(res, result.status, result.body);
         }
 

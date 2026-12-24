@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -35,6 +35,19 @@ export default function StoryDetails() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const [liveFinale, setLiveFinale] = useState<string | null>(null);
+  const currentStoryIdRef = useRef<string | undefined>(id);
+  const currentUserIdRef = useRef<string | undefined>(user?.id);
+  currentStoryIdRef.current = id;
+  currentUserIdRef.current = user?.id;
+
+  useEffect(() => {
+    setLiveFinale(null);
+    setBusy(false);
+    return () => {
+      setLiveFinale(null);
+    };
+  }, [id, user?.id]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -79,40 +92,62 @@ export default function StoryDetails() {
 
   const handleHostAction = async (action: 'start' | 'complete' | 'clone' | 'archive' | 'restart' | 'invite') => {
     if (!id) return;
+    const targetStoryId = id;
+    const targetUserId = user?.id;
+    const isSameView = () =>
+      currentStoryIdRef.current === targetStoryId && currentUserIdRef.current === targetUserId;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       if (action === 'start') {
-        const res = await api.startStory(id);
+        const res = await api.startStory(targetStoryId);
+        if (!isSameView()) return;
         setStory(res.story);
         setNotice('Adventure opened for active play.');
       } else if (action === 'complete') {
-        const res = await api.completeStory(id);
+        setLiveFinale('');
+        const res = await api.completeStory(targetStoryId, {
+          onDelta: (chunk) => {
+            if (!isSameView()) return;
+            setLiveFinale((prev) => (prev || '') + chunk);
+          },
+          onReset: () => {
+            if (isSameView()) setLiveFinale(null);
+          },
+        });
+        if (!isSameView()) return;
+        setLiveFinale(null);
         setStory(res.story);
         setNotice('Finale written. The book is now read-only.');
       } else if (action === 'clone') {
-        const res = await api.cloneStory(id);
+        const res = await api.cloneStory(targetStoryId);
+        if (!isSameView()) return;
         navigate(`/stories/${res.story.id}`);
         return;
       } else if (action === 'archive') {
-        const res = await api.archiveStory(id);
+        const res = await api.archiveStory(targetStoryId);
+        if (!isSameView()) return;
         setStory(res.story);
         setNotice('Moved to archived chronicles.');
       } else if (action === 'restart') {
-        const res = await api.restartStory(id);
+        const res = await api.restartStory(targetStoryId);
+        if (!isSameView()) return;
         setStory(res.story);
         setConfirmRestart(false);
         setNotice('Restarted from the opening scene with the same cast.');
       } else if (action === 'invite') {
-        const res = await api.createInvite(id);
+        const res = await api.createInvite(targetStoryId);
+        if (!isSameView()) return;
         setInvites((prev) => [...prev, res.invite]);
         setNotice(`Invite code created: ${res.invite.code}`);
       }
     } catch (err) {
+      if (!isSameView()) return;
+      setLiveFinale(null);
       setError(err instanceof Error ? err.message : 'Could not complete that change.');
     } finally {
-      setBusy(false);
+      if (isSameView()) setBusy(false);
     }
   };
 
@@ -268,6 +303,15 @@ export default function StoryDetails() {
           <div role="alert" className="p-3.5 border border-red-500/40 bg-red-950/50 text-sm text-red-200">
             {error}
           </div>
+        )}
+        {liveFinale && (
+          <section aria-live="polite" aria-label="Writing finale" className="panel-watch p-6 border-gold-500/45 space-y-2">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-gold-400">Writing finale…</p>
+            <div className="font-prose text-lg leading-relaxed text-parchment-100 whitespace-pre-line">
+              {liveFinale}
+              <span aria-hidden="true" className="inline-block w-1.5 h-1.5 rounded-full bg-gold-400 ml-1.5 align-middle animate-pulse" />
+            </div>
+          </section>
         )}
         {notice && (
           <div role="status" className="p-3.5 border border-gold-500/40 bg-night-850 text-sm text-gold-300">

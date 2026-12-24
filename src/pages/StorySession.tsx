@@ -59,8 +59,20 @@ export default function StorySession() {
   const [submitting, setSubmitting] = useState(false);
   const [liveStatus, setLiveStatus] = useState<'connecting' | 'live' | 'offline'>('connecting');
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [liveNarration, setLiveNarration] = useState<{ storyId: string; text: string } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const activeInFlightIds = useRef<Set<string>>(new Set());
+  const currentStoryIdRef = useRef<string | undefined>(id);
+  const currentUserIdRef = useRef<string | undefined>(user?.id);
+  currentStoryIdRef.current = id;
+  currentUserIdRef.current = user?.id;
+
+  const isNearEnd = () => {
+    const el = endRef.current;
+    if (!el) return true;
+    const rect = el.getBoundingClientRect();
+    return rect.bottom <= window.innerHeight + 120;
+  };
 
   useEffect(() => {
     const hasCooldown = pending.some((p) => p.retryAt && p.retryAt > Date.now());
@@ -134,9 +146,12 @@ export default function StorySession() {
   }, [id, user?.id]);
 
   useEffect(() => {
+    setLiveNarration(null);
+    setSubmitting(false);
     void loadSession();
     return () => {
       stopSpeaking();
+      setLiveNarration(null);
     };
   }, [loadSession, user]);
 
@@ -261,12 +276,39 @@ export default function StorySession() {
       return [...prev, activeRec];
     });
 
+    const targetStoryId = id;
+    const targetUserId = user.id;
+    const isSameView = () =>
+      currentStoryIdRef.current === targetStoryId && currentUserIdRef.current === targetUserId;
+
     try {
-      const res = await api.submitAction(id, {
-        clientActionId: activeRec.clientActionId,
-        content: activeRec.content,
-      });
-      removePendingAction(user.id, id, activeRec.clientActionId);
+      const res = await api.submitAction(
+        targetStoryId,
+        {
+          clientActionId: activeRec.clientActionId,
+          content: activeRec.content,
+        },
+        {
+          onDelta: (chunk) => {
+            if (!isSameView()) return;
+            const follow = isNearEnd();
+            setLiveNarration((prev) => ({
+              storyId: targetStoryId,
+              text: (prev?.storyId === targetStoryId ? prev.text : '') + chunk,
+            }));
+            if (follow) {
+              requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: 'end', behavior: 'auto' }));
+            }
+          },
+          onReset: () => {
+            if (isSameView()) setLiveNarration(null);
+          },
+        }
+      );
+      removePendingAction(targetUserId, targetStoryId, activeRec.clientActionId);
+      if (!isSameView()) return;
+      const follow = isNearEnd();
+      setLiveNarration(null);
       setPending((prev) => prev.filter((p) => p.clientActionId !== activeRec.clientActionId));
       setMessages((prev) => {
         const next = [...prev];
@@ -277,7 +319,9 @@ export default function StorySession() {
         return next;
       });
       setStory(res.story);
-      setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
+      if (follow) {
+        setTimeout(() => endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }), 60);
+      }
     } catch (err) {
       const is429 = err instanceof ApiError && err.status === 429;
       const waitSecs = is429 ? err.retryAfterSeconds || 2 : undefined;
@@ -288,12 +332,14 @@ export default function StorySession() {
         retryAt: waitSecs ? Date.now() + waitSecs * 1000 : undefined,
         error: err instanceof Error ? err.message : 'Could not send this move. Try again.',
       };
-      upsertPendingAction(user.id, failedRec);
+      upsertPendingAction(targetUserId, failedRec);
+      if (!isSameView()) return;
+      setLiveNarration(null);
       setNowTick(Date.now());
       setPending((prev) => prev.map((p) => (p.clientActionId === failedRec.clientActionId ? failedRec : p)));
     } finally {
       activeInFlightIds.current.delete(record.clientActionId);
-      setSubmitting(false);
+      if (isSameView()) setSubmitting(false);
     }
   };
 
@@ -740,7 +786,26 @@ export default function StorySession() {
                   </div>
                 );
               })}
-              <div ref={endRef} />
+
+              {/* Live progressive narrator card AFTER pending action so reading order is Action -> Reply */}
+              {liveNarration && liveNarration.storyId === story.id && liveNarration.text.length > 0 && (
+                <section
+                  aria-live="polite"
+                  aria-label="Live narration"
+                  className="space-y-3 border-l border-gold-500/40 pl-4"
+                >
+                  <div className="font-prose text-[1.14rem] leading-[1.82] text-parchment-100 whitespace-pre-line">
+                    {liveNarration.text}
+                    <span
+                      aria-hidden="true"
+                      className="inline-block w-1.5 h-1.5 rounded-full bg-gold-400 ml-1.5 align-middle animate-pulse"
+                    />
+                  </div>
+                  <div className="text-xs text-steel-400">Narrator · writing…</div>
+                </section>
+              )}
+
+              <div ref={endRef} className="scroll-mb-36" />
             </div>
           </article>
 

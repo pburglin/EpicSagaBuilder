@@ -95,4 +95,102 @@ assert.equal(orSawReasoningDisabled, true, 'free router must request reasoning d
 assert.equal(failover.provider, 'good-final');
 assert.equal(failover.text, 'Concise prose.');
 
-console.log('Profile order, key isolation, history, cooldown, exhaustion, reasoning-off and failover passed');
+// Streaming regressions: delayed incremental delivery, split UTF-8, reasoning stripped, interruption, JSON fallback, unsupported stream retry
+const enc = new TextEncoder();
+const makeSseResponse = (chunks, delayMs = 0) => new Response(new ReadableStream({
+  async start(controller) {
+    for (const c of chunks) {
+      if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      controller.enqueue(typeof c === 'string' ? enc.encode(c) : c);
+    }
+    controller.close();
+  },
+}), { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+
+// 1. Split 3-byte UTF-8 em-dash (e2 80 94) across chunks + reasoning delta ignored + delayed delivery
+const utf8Event = enc.encode('data: {"choices":[{"delta":{"content":"Dawn — calm’s end"}}]}\n\n');
+const splitIdx = utf8Event.indexOf(0x80); // mid-codepoint byte!
+const streamPool = profiles({
+  VITE_LLM1_API_ENDPOINT: 'https://stream.invalid/chat',
+  LLM1_API_KEY: 'skey',
+  VITE_LLM1_MODEL_NAME: 'streamer',
+});
+const deltas = [];
+const timestamps = [];
+globalThis.fetch = async (url, options) => {
+  assert.equal(JSON.parse(options.body).stream, true);
+  return makeSseResponse([
+    ': keep-alive\n\n',
+    'data: {"choices":[{"delta":{"reasoning":"hidden thought","reasoning_content":"also hidden"}}]}\n\n',
+    utf8Event.slice(0, splitIdx),
+    utf8Event.slice(splitIdx),
+    'data: {"choices":[{"delta":{"content":"."},"finish_reason":"stop"}]}\n\n',
+    'data: [DONE]\n\n',
+  ], 15);
+};
+const streamed = await complete(streamPool, () => [{ role: 'user', content: 'Go' }], {
+  stream: true,
+  deadline: Date.now() + 5000,
+  onDelta: (d) => { deltas.push(d); timestamps.push(performance.now()); },
+});
+assert.equal(deltas.join(''), 'Dawn — calm’s end.');
+assert.equal(streamed.text, 'Dawn — calm’s end.');
+assert.ok(deltas.length >= 2 && timestamps[1] > timestamps[0], 'must emit deltas incrementally before completion');
+
+// 2. Interruption without [DONE] or finish_reason throws emitted:true
+const partial = [];
+globalThis.fetch = async () => makeSseResponse([
+  'data: {"choices":[{"delta":{"content":"Halfway"}}]}\n\n',
+]);
+await assert.rejects(
+  () => complete(streamPool, () => [], { stream: true, deadline: Date.now() + 5000, onDelta: (d) => partial.push(d) }),
+  (err) => err.status === 502 && err.emitted === true
+);
+assert.deepEqual(partial, ['Halfway']);
+
+// 3. Provider ignoring stream:true returns JSON -> works and emits via onDelta
+const jsonDeltas = [];
+globalThis.fetch = async () => Response.json({ choices: [{ message: { content: 'Non-stream reply' } }] });
+const jsonFallback = await complete(streamPool, () => [], {
+  stream: true,
+  deadline: Date.now() + 5000,
+  onDelta: (d) => jsonDeltas.push(d),
+});
+assert.equal(jsonFallback.text, 'Non-stream reply');
+assert.deepEqual(jsonDeltas, ['Non-stream reply']);
+
+// 4. Provider returning 400 unsupported stream flag retries once without stream:true
+let streamRetryCount = 0;
+globalThis.fetch = async (url, options) => {
+  streamRetryCount++;
+  const body = JSON.parse(options.body);
+  if (streamRetryCount === 1) {
+    assert.equal(body.stream, true);
+    return new Response('Unsupported parameter: stream', { status: 400 });
+  }
+  assert.equal(body.stream, undefined);
+  return Response.json({ choices: [{ message: { content: 'Retried non-stream' } }] });
+};
+const retried = await complete(streamPool, () => [], { stream: true, deadline: Date.now() + 5000 });
+assert.equal(retried.text, 'Retried non-stream');
+assert.equal(streamRetryCount, 2);
+
+// 5. Reject explicit top-level error + [DONE], choice error, and abnormal finish_reason values
+const badStreamCases = [
+  { name: 'top-level error then DONE', chunks: ['data: {"choices":[{"delta":{"content":"Partial"}}]}\n\n', 'data: {"error":{"message":"upstream fail"}}\n\n', 'data: [DONE]\n\n'] },
+  { name: 'choice error', chunks: ['data: {"choices":[{"delta":{"content":"Partial"},"error":{"message":"boom"}}]}\n\n', 'data: [DONE]\n\n'] },
+  { name: 'finish_reason error', chunks: ['data: {"choices":[{"delta":{"content":"Partial"},"finish_reason":"error"}]}\n\n', 'data: [DONE]\n\n'] },
+  { name: 'finish_reason content_filter', chunks: ['data: {"choices":[{"delta":{"content":"Partial"},"finish_reason":"content_filter"}]}\n\n', 'data: [DONE]\n\n'] },
+  { name: 'finish_reason length', chunks: ['data: {"choices":[{"delta":{"content":"Truncated"},"finish_reason":"length"}]}\n\n', 'data: [DONE]\n\n'] },
+  { name: 'finish_reason tool_calls', chunks: ['data: {"choices":[{"delta":{"content":"Calling"},"finish_reason":"tool_calls"}]}\n\n', 'data: [DONE]\n\n'] },
+];
+for (const tc of badStreamCases) {
+  globalThis.fetch = async () => makeSseResponse(tc.chunks);
+  await assert.rejects(
+    () => complete(streamPool, () => [], { stream: true, deadline: Date.now() + 5000, onDelta: () => {} }),
+    (err) => err.status === 502,
+    `must reject ${tc.name}`
+  );
+}
+
+console.log('Profile order, key isolation, history, cooldown, exhaustion, reasoning-off, failover and streaming passed');

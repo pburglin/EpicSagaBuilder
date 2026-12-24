@@ -430,6 +430,39 @@ async function run() {
     assert.ok(lb.data.entries.length >= 4);
     check('archive story and leaderboard aggregation');
 
+    // 14b. Local server opt-in streaming (Accept: text/event-stream) delivers delta + done
+    const streamStoryRes = await elara.req('/api/stories', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Streaming Check Chronicle',
+        premise: 'Testing progressive SSE narration on the local server.',
+        mainQuest: 'Confirm delta and done frames arrive cleanly.',
+      }),
+    });
+    assert.equal(streamStoryRes.status, 201);
+    const ssId = streamStoryRes.data.story.id;
+    await elara.req(`/api/stories/${ssId}/characters`, {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Streamer', ancestry: 'Human', roleClass: 'Scout' }),
+    });
+    const rawSseRes = await fetch(`${srv.baseUrl}/api/stories/${ssId}/actions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'X-Eventfy-Session': authE.data.token,
+      },
+      body: JSON.stringify({ clientActionId: 'act-stream-local-1', content: 'I raise the copper lamp.' }),
+    });
+    assert.equal(rawSseRes.status, 200);
+    assert.match(rawSseRes.headers.get('content-type') || '', /text\/event-stream/);
+    const rawSseBody = await rawSseRes.text();
+    assert.ok(rawSseBody.includes('event: delta') && rawSseBody.includes('event: done'));
+    const afterStreamStory = await elara.req(`/api/stories/${ssId}`);
+    assert.equal(afterStreamStory.data.messages.filter((m) => m.role === 'action').length, 1);
+    assert.equal(afterStreamStory.data.messages.filter((m) => m.role === 'narrator').length, 2);
+    check('local server opt-in SSE streaming with single final save');
+
     // 15. Verify test headers are strictly DISABLED by default
     const defaultSrv = await createEventfyServer({ dataDir });
     await new Promise((resolve) => defaultSrv.server.listen(0, '127.0.0.1', resolve));

@@ -62,7 +62,118 @@ function isFreeRouterModel(endpoint, model) {
   return parts.length === 2 && parts[0] === 'openrouter' && parts[1] === 'free';
 }
 
-export async function complete(pool, build, { local = false, summary = false, deadline } = {}) {
+// Incremental UTF-8 SSE parser for OpenAI-compatible chat completion streams.
+// Emits only public delta.content text; ignores reasoning tokens and comments.
+// Requires explicit completion ([DONE] or finish_reason).
+export async function parseChatCompletionStream(response, onDelta) {
+  const reader = response.body?.getReader();
+  if (!reader) throw Object.assign(new Error('Empty stream'), { status: 502 });
+
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let dataLines = [];
+  let text = '';
+  let completed = false;
+  let emitted = false;
+  let abnormalFinish = null;
+
+  const processEvent = () => {
+    if (!dataLines.length) return;
+    const raw = dataLines.join('\n').trim();
+    dataLines = [];
+    if (!raw) return;
+    if (raw === '[DONE]') {
+      completed = true;
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw Object.assign(new Error('Malformed stream event'), { status: 502, emitted });
+    }
+    // Reject explicit top-level provider errors even if [DONE] follows.
+    if (parsed?.error) {
+      throw Object.assign(new Error('Narrator stream error'), { status: 502, emitted });
+    }
+    const choice = parsed?.choices?.[0];
+    if (!choice) return;
+    // Reject choice-level provider errors.
+    if (choice.error) {
+      throw Object.assign(new Error('Narrator stream error'), { status: 502, emitted });
+    }
+    // Forward ONLY public content string deltas (never reasoning / reasoning_content).
+    const delta = choice.delta?.content;
+    if (typeof delta === 'string' && delta.length > 0) {
+      text += delta;
+      emitted = true;
+      onDelta?.(delta);
+    }
+    if (choice.finish_reason !== undefined && choice.finish_reason !== null) {
+      const reason = String(choice.finish_reason).toLowerCase();
+      if (reason === 'stop') {
+        completed = true;
+      } else {
+        // Reject error, content_filter, length, tool_calls, or any non-normal termination.
+        abnormalFinish = reason;
+        throw Object.assign(new Error('Narrator stopped abnormally'), { status: 502, emitted });
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf('\n')) !== -1) {
+        let line = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (line.endsWith('\r')) line = line.slice(0, -1);
+        if (line === '') {
+          processEvent();
+          if (completed) break;
+        } else if (line.startsWith(':')) {
+          continue;
+        } else if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trimStart());
+        }
+      }
+      if (completed) break;
+    }
+    // Flush trailing bytes & line
+    buffer += decoder.decode();
+    if (buffer.length > 0 && !completed) {
+      const line = buffer.endsWith('\r') ? buffer.slice(0, -1) : buffer;
+      if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    if (!completed && dataLines.length > 0) processEvent();
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel errors
+    }
+  }
+
+  if (!completed || abnormalFinish) {
+    throw Object.assign(new Error('Stream interrupted before completion'), {
+      status: 502,
+      emitted,
+    });
+  }
+  const trimmed = text.trim();
+  if (!trimmed) {
+    throw Object.assign(new Error('Empty narration'), {
+      status: 502,
+      emitted,
+    });
+  }
+  return trimmed;
+}
+
+export async function complete(pool, build, { local = false, summary = false, deadline, stream = false, onDelta } = {}) {
   if (!pool.length) throw new Error('No narrator configured');
   const start = Math.max(0, pool.findIndex(p => p.identity === preferred));
   let rateLimitedCount = 0;
@@ -92,16 +203,22 @@ export async function complete(pool, build, { local = false, summary = false, de
     const headers = { 'Content-Type': 'application/json' };
     if (p.key) headers.Authorization = 'Bearer ' + p.key;
 
-    const requestPayload = {
-      model: p.model,
-      messages: build(p),
-      max_tokens: summary ? p.summaryTokens : p.maxTokens ?? (local ? 340 : 1024),
-      temperature: summary ? p.summaryTemperature : p.temperature ?? (local ? 0.75 : 0.7),
+    let useStream = Boolean(stream && !summary);
+    let retriedNonStream = false;
+
+    const buildBody = (withStream) => {
+      const requestPayload = {
+        model: p.model,
+        messages: build(p),
+        max_tokens: summary ? p.summaryTokens : p.maxTokens ?? (local ? 340 : 1024),
+        temperature: summary ? p.summaryTemperature : p.temperature ?? (local ? 0.75 : 0.7),
+      };
+      if (withStream) requestPayload.stream = true;
+      if (isFreeRouterModel(p.endpoint, p.model)) {
+        requestPayload.reasoning = { enabled: false };
+      }
+      return JSON.stringify(requestPayload);
     };
-    if (isFreeRouterModel(p.endpoint, p.model)) {
-      requestPayload.reasoning = { enabled: false };
-    }
-    const body = JSON.stringify(requestPayload);
 
     attempted++;
     for (let attempt = 0; ; attempt++) {
@@ -117,7 +234,7 @@ export async function complete(pool, build, { local = false, summary = false, de
       let response;
       try {
         response = await fetch(p.endpoint, {
-          method: 'POST', headers, body, redirect: 'error',
+          method: 'POST', headers, body: buildBody(useStream), redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {
@@ -125,7 +242,6 @@ export async function complete(pool, build, { local = false, summary = false, de
           status: ['TimeoutError', 'AbortError'].includes(error?.name) ? 504 : 502,
         });
         if (local && !attempt && ['TimeoutError', 'AbortError'].includes(error?.name)) continue;
-        // Fail over to next provider within budget
         preferred = pool[(index + 1) % pool.length].identity;
         break;
       }
@@ -139,11 +255,23 @@ export async function complete(pool, build, { local = false, summary = false, de
         break;
       }
 
+      // Retry once without stream:true if provider rejects the stream flag (400/422)
+      if (useStream && !retriedNonStream && (response.status === 400 || response.status === 422)) {
+        const errText = await response.text().catch(() => '');
+        if (/stream/i.test(errText)) {
+          useStream = false;
+          retriedNonStream = true;
+          continue;
+        }
+        lastError = Object.assign(new Error('Narrator request failed'), { status: 502 });
+        preferred = pool[(index + 1) % pool.length].identity;
+        break;
+      }
+
       if (response.status === 404 || response.status >= 500) {
         lastError = Object.assign(new Error('Narrator request failed'), { status: response.status >= 500 ? 502 : 404 });
         await response.body?.cancel();
         if (local && !attempt && response.status >= 500) continue;
-        // Fail over to next provider on 404 / 5xx
         preferred = pool[(index + 1) % pool.length].identity;
         break;
       }
@@ -155,7 +283,28 @@ export async function complete(pool, build, { local = false, summary = false, de
         break;
       }
 
-      // Safely read and parse completion JSON so malformed/empty 2xx replies fail over cleanly
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (useStream && contentType.includes('text/event-stream')) {
+        let emittedDuringAttempt = false;
+        try {
+          const text = await parseChatCompletionStream(response, (delta) => {
+            emittedDuringAttempt = true;
+            onDelta?.(delta);
+          });
+          preferred = p.identity;
+          return { text, provider: p.model };
+        } catch (streamErr) {
+          lastError = streamErr;
+          preferred = pool[(index + 1) % pool.length].identity;
+          // Once public deltas have been emitted to the client, do not silently concatenate another provider.
+          if (emittedDuringAttempt || streamErr?.emitted) {
+            throw Object.assign(new Error('Stream interrupted before completion'), { status: 502, emitted: true });
+          }
+          break;
+        }
+      }
+
+      // Non-stream JSON response (or provider ignored stream:true)
       let payload;
       try {
         const raw = await response.text();
@@ -174,12 +323,12 @@ export async function complete(pool, build, { local = false, summary = false, de
         break;
       }
 
+      if (stream && onDelta) onDelta(text);
       preferred = p.identity;
       return { text, provider: p.model };
     }
   }
 
-  // If every profile is rate-limited (either already cooling down or returned 429), surface 429 with Retry-After.
   if (rateLimitedCount > 0 && (attempted === 0 || rateLimitedCount >= pool.length)) {
     const earliest = pool.reduce((min, p) => Math.min(min, cooldowns.get(p.identity) || Infinity), Infinity);
     const retryAfterSeconds = Number.isFinite(earliest) ? Math.max(1, Math.ceil((earliest - Date.now()) / 1000)) : 30;
