@@ -41,7 +41,8 @@ assert.equal(calls[0].max_tokens, 42);
 assert.equal(calls[0].temperature, 0.2);
 assert.equal(calls[1].max_tokens, 123);
 assert.equal(calls[1].temperature, 0.65);
-assert.equal(calls[1].messages[0].content, 'Narrate');
+assert.match(calls[1].messages[0].content, /^Narrate /);
+assert.match(calls[1].messages[0].content, /concise/i);
 assert.match(calls[1].messages[1].content, /Hero: Search/);
 rateLimited = true;
 const retry = await send();
@@ -69,9 +70,64 @@ globalThis.fetch = (url, options) => {
 };
 assert.equal((await (await send()).json()).provider, 'B');
 assert.deepEqual(calls.slice(-2).map(c => c.model), ['A', 'B']);
-assert.equal(calls.at(-1).messages[0].content, 'Alternative narrator');
+assert.match(calls.at(-1).messages[0].content, /^Alternative narrator /);
+assert.match(calls.at(-1).messages[0].content, /concise/i);
 assert.equal(calls.at(-1).messages[1].content.match(/An old turn/g).length, 3);
 const count = calls.length;
 assert.equal((await (await send()).json()).provider, 'B');
 assert.equal(calls.length, count + 1);
 console.log('Hosted 429 failover passed');
+
+// Regression: hostedApi safely parses HTML timeout, empty 200, malformed 200 JSON, and preserves 429 Retry-After
+const { build } = await import('vite');
+const bundle = await build({
+  configFile: false, envFile: false, logLevel: 'error', build: {
+    lib: { entry: 'src/lib/hostedApi.ts', formats: ['es'] }, write: false, minify: false,
+  },
+});
+const { hostedApi } = await import('data:text/javascript;base64,' + Buffer.from(bundle[0].output[0].code).toString('base64'));
+const fakeDb = {
+  auth: { getSession: async () => ({ data: { session: { user: { id: 'reader' }, access_token: 'tok' } } }) },
+  rpc: async (name) => {
+    if (name === 'eventfy_read') {
+      return {
+        data: [{
+          id: 's1', title: 'Test', description: 'P', main_quest: 'Q', starting_scene: 'S',
+          character_classes: [], character_races: [], max_authors: 4, is_private: false,
+          status: 'active', v2_phase: 'active', created_at: '2026-01-01T00:00:00Z',
+          total: 0, actions: 0, cast: [{ id: 'c1', story_id: 's1', user_id: 'reader', name: 'Hero', race: 'Human', class: 'Scout', description: '', status: 'active', created_at: '2026-01-01T00:00:00Z' }],
+          messages: [], invites: [], votes: [],
+        }],
+      };
+    }
+    throw new Error('unexpected rpc ' + name);
+  },
+};
+const client = hostedApi(fakeDb);
+const cases = [
+  { res: () => new Response('<html><body>504 Gateway Time-out</body></html>', { status: 504 }), status: 504, noLeak: '<html' },
+  { res: () => new Response('', { status: 200 }), status: 502 },
+  { res: () => Response.json({ ok: true }), status: 502 },
+  { res: () => Response.json({ narration: '   ', provider: 'x' }), status: 502 },
+  { res: () => new Response('rate limit', { status: 429, headers: { 'Retry-After': '19' } }), status: 429, retryAfter: 19 },
+];
+for (const c of cases) {
+  globalThis.fetch = async () => c.res();
+  await assert.rejects(
+    () => client.submitAction('s1', { clientActionId: 'cid-1', content: 'Look' }),
+    (err) => {
+      assert.equal(err.status, c.status);
+      assert.equal(err.retryable, true);
+      if (c.retryAfter) assert.equal(err.retryAfterSeconds, c.retryAfter);
+      if (c.noLeak) assert.ok(!err.message.includes(c.noLeak), 'must not expose raw HTML');
+      return true;
+    }
+  );
+}
+// Finale failure must not claim the move is "saved"
+globalThis.fetch = async () => new Response('<html>504</html>', { status: 504 });
+await assert.rejects(
+  () => client.completeStory('s1'),
+  (err) => err.status === 504 && err.retryable === true && !/saved/i.test(err.message)
+);
+console.log('Hosted response parsing, HTML timeout, malformed 2xx, finale message, and 429 Retry-After passed');

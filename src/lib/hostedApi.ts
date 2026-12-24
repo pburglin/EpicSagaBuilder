@@ -108,15 +108,57 @@ export function hostedApi(db: SupabaseClient<Database>): typeof localApi {
   async function narrate(id: string, content: string, finale = false) {
     const token = (await session())?.access_token;
     if (!token) throw new ApiError('Sign in first', 401);
-    const response = await fetch('/.netlify/functions/narrate', {
-      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, content, finale }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new ApiError(data.error, response.status, {
-      retryable: response.status === 429 || response.status >= 500, retryAfterSeconds: Number(response.headers.get('Retry-After')) || undefined,
-    });
-    return data as { narration: string; provider: string; summary?: string };
+    const retryHint = finale
+      ? 'Could not write the ending. Try again shortly.'
+      : 'Your move is saved — retry shortly.';
+    let response: Response;
+    let raw: string;
+    try {
+      response = await fetch('/.netlify/functions/narrate', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, content, finale }),
+      });
+      raw = await response.text();
+    } catch {
+      throw new ApiError('Could not reach the narrator. ' + retryHint, 502, {
+        retryable: true,
+      });
+    }
+    let data: Record<string, unknown> | null = null;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          data = parsed as Record<string, unknown>;
+        }
+      } catch {
+        data = null;
+      }
+    }
+    const retryAfter = Number(response.headers.get('Retry-After')) || undefined;
+    if (!response.ok) {
+      const safeMessage =
+        typeof data?.error === 'string' && data.error.trim()
+          ? data.error.trim()
+          : response.status === 429
+          ? 'All narrators are busy. Retry shortly.'
+          : response.status === 504
+          ? 'The narrator took too long to respond. ' + retryHint
+          : 'Narrator unavailable. ' + retryHint;
+      throw new ApiError(safeMessage, response.status, {
+        retryable: response.status === 429 || response.status >= 500,
+        retryAfterSeconds: retryAfter,
+      });
+    }
+    const narration = typeof data?.narration === 'string' ? data.narration.trim() : '';
+    const provider = typeof data?.provider === 'string' ? data.provider.trim() : '';
+    if (!narration || !provider) {
+      throw new ApiError('The narrator sent an incomplete reply. ' + retryHint, 502, {
+        retryable: true,
+      });
+    }
+    const summary = typeof data?.summary === 'string' ? data.summary : undefined;
+    return { narration, provider, summary };
   }
   const noDemo = async (): Promise<never> => { throw new Error('Use email sign-in.'); };
   return {

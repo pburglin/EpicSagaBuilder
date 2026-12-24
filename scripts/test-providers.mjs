@@ -56,4 +56,42 @@ assert.equal(calls.length, 3);
 now += 16000;
 assert.equal((await generateFinale(params)).provider, 'first');
 assert.equal(calls.length, 4);
-console.log('Profile order, key isolation, history, cooldown, exhaustion and recovery passed');
+
+// Failover regressions: openrouter/free reasoning disabled, 404, 5xx, empty, malformed JSON, timeout
+const orPool = profiles({
+  VITE_LLM1_API_ENDPOINT: 'https://or.invalid/chat',
+  LLM1_API_KEY: 'or-key',
+  VITE_LLM1_MODEL_NAME: 'openrouter/free',
+  VITE_LLM2_API_ENDPOINT: 'https://m404.invalid/chat',
+  LLM2_API_KEY: 'k2',
+  VITE_LLM2_MODEL_NAME: 'missing-model',
+  VITE_LLM3_API_ENDPOINT: 'https://m500.invalid/chat',
+  LLM3_API_KEY: 'k3',
+  VITE_LLM3_MODEL_NAME: 'broken-500',
+  VITE_LLM4_API_ENDPOINT: 'https://badjson.invalid/chat',
+  LLM4_API_KEY: 'k4',
+  VITE_LLM4_MODEL_NAME: 'bad-json',
+  VITE_LLM5_API_ENDPOINT: 'https://good.invalid/chat',
+  LLM5_API_KEY: 'k5',
+  VITE_LLM5_MODEL_NAME: 'good-final',
+});
+let orSawReasoningDisabled = false;
+globalThis.fetch = async (url, options) => {
+  const payload = JSON.parse(options.body);
+  if (payload.model === 'openrouter/free') {
+    orSawReasoningDisabled = payload.reasoning?.enabled === false;
+    // Simulate reasoning-only empty content reply
+    return Response.json({ choices: [{ message: { content: '', reasoning: 'thinking...' } }] });
+  }
+  if (payload.model === 'missing-model') return new Response('not found', { status: 404 });
+  if (payload.model === 'broken-500') return new Response('boom', { status: 503 });
+  if (payload.model === 'bad-json') return new Response('<html>gateway</html>', { status: 200 });
+  if (payload.model === 'good-final') return Response.json({ choices: [{ message: { content: 'Concise prose.' } }] });
+  throw new Error('Unexpected model ' + payload.model);
+};
+const failover = await complete(orPool, () => [{ role: 'user', content: 'Act' }], { deadline: Date.now() + 10_000 });
+assert.equal(orSawReasoningDisabled, true, 'openrouter/free must request reasoning disabled');
+assert.equal(failover.provider, 'good-final');
+assert.equal(failover.text, 'Concise prose.');
+
+console.log('Profile order, key isolation, history, cooldown, exhaustion, reasoning-off and failover passed');
