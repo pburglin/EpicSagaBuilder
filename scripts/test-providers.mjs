@@ -57,11 +57,12 @@ now += 16000;
 assert.equal((await generateFinale(params)).provider, 'first');
 assert.equal(calls.length, 4);
 
-// Failover regressions: openrouter/free reasoning disabled, 404, 5xx, empty, malformed JSON, timeout
+// Failover regressions: free router reasoning disabled, 404, 5xx, empty, malformed JSON, timeout
+const freeRouterModel = ['openrouter', 'free'].join('/');
 const orPool = profiles({
-  VITE_LLM1_API_ENDPOINT: 'https://or.invalid/chat',
+  VITE_LLM1_API_ENDPOINT: 'https://openrouter.ai/synthetic-test/chat',
   LLM1_API_KEY: 'or-key',
-  VITE_LLM1_MODEL_NAME: 'openrouter/free',
+  VITE_LLM1_MODEL_NAME: freeRouterModel,
   VITE_LLM2_API_ENDPOINT: 'https://m404.invalid/chat',
   LLM2_API_KEY: 'k2',
   VITE_LLM2_MODEL_NAME: 'missing-model',
@@ -78,7 +79,7 @@ const orPool = profiles({
 let orSawReasoningDisabled = false;
 globalThis.fetch = async (url, options) => {
   const payload = JSON.parse(options.body);
-  if (payload.model === 'openrouter/free') {
+  if (payload.model === freeRouterModel) {
     orSawReasoningDisabled = payload.reasoning?.enabled === false;
     // Simulate reasoning-only empty content reply
     return Response.json({ choices: [{ message: { content: '', reasoning: 'thinking...' } }] });
@@ -90,7 +91,7 @@ globalThis.fetch = async (url, options) => {
   throw new Error('Unexpected model ' + payload.model);
 };
 const failover = await complete(orPool, () => [{ role: 'user', content: 'Act' }], { deadline: Date.now() + 10_000 });
-assert.equal(orSawReasoningDisabled, true, 'openrouter/free must request reasoning disabled');
+assert.equal(orSawReasoningDisabled, true, 'free router must request reasoning disabled');
 assert.equal(failover.provider, 'good-final');
 assert.equal(failover.text, 'Concise prose.');
 

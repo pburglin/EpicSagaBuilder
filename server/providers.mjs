@@ -47,6 +47,21 @@ export function resetCooldownsForTest() {
   preferred = undefined;
 }
 
+function isOpenRouterEndpoint(endpoint) {
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+  } catch {
+    return false;
+  }
+}
+
+function isFreeRouterModel(endpoint, model) {
+  if (!isOpenRouterEndpoint(endpoint) || typeof model !== 'string') return false;
+  const parts = model.trim().toLowerCase().split('/');
+  return parts.length === 2 && parts[0] === 'openrouter' && parts[1] === 'free';
+}
+
 export async function complete(pool, build, { local = false, summary = false, deadline } = {}) {
   if (!pool.length) throw new Error('No narrator configured');
   const start = Math.max(0, pool.findIndex(p => p.identity === preferred));
@@ -68,7 +83,8 @@ export async function complete(pool, build, { local = false, summary = false, de
       break;
     }
 
-    const defaultTimeout = p.timeout ?? (p.model === 'openrouter/free' ? 22000 : local ? 15000 : 10000);
+    const isOr = isOpenRouterEndpoint(p.endpoint);
+    const defaultTimeout = p.timeout ?? (isOr ? 22000 : local ? 15000 : 10000);
     const attemptTimeout = deadline !== undefined
       ? Math.max(500, Math.min(defaultTimeout, remaining - 250))
       : defaultTimeout;
@@ -82,7 +98,7 @@ export async function complete(pool, build, { local = false, summary = false, de
       max_tokens: summary ? p.summaryTokens : p.maxTokens ?? (local ? 340 : 1024),
       temperature: summary ? p.summaryTemperature : p.temperature ?? (local ? 0.75 : 0.7),
     };
-    if (p.model === 'openrouter/free') {
+    if (isFreeRouterModel(p.endpoint, p.model)) {
       requestPayload.reasoning = { enabled: false };
     }
     const body = JSON.stringify(requestPayload);
