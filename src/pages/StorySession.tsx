@@ -30,6 +30,7 @@ import {
   upsertPendingAction,
 } from '../lib/pendingQueue';
 import { isSpeechSupported, speakText, stopSpeaking } from '../lib/speech';
+import { createStreamScroller, type StreamScroller } from '../lib/streamScroll';
 import { useAuth } from '../contexts/AuthContext';
 import type { Character, PendingActionRecord, Story, StoryMessage } from '../types';
 
@@ -61,18 +62,25 @@ export default function StorySession() {
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [liveNarration, setLiveNarration] = useState<{ storyId: string; text: string } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const scrollerRef = useRef<StreamScroller | null>(null);
   const activeInFlightIds = useRef<Set<string>>(new Set());
   const currentStoryIdRef = useRef<string | undefined>(id);
   const currentUserIdRef = useRef<string | undefined>(user?.id);
   currentStoryIdRef.current = id;
   currentUserIdRef.current = user?.id;
 
-  const isNearEnd = () => {
-    const el = endRef.current;
-    if (!el) return true;
-    const rect = el.getBoundingClientRect();
-    return rect.bottom <= window.innerHeight + 120;
-  };
+  useEffect(() => {
+    const scroller = createStreamScroller({
+      getEndEl: () => endRef.current,
+      getComposerEl: () => composerRef.current,
+    });
+    scrollerRef.current = scroller;
+    return () => {
+      scroller.destroy();
+      scrollerRef.current = null;
+    };
+  }, [id, user?.id]);
 
   useEffect(() => {
     const hasCooldown = pending.some((p) => p.retryAt && p.retryAt > Date.now());
@@ -281,6 +289,8 @@ export default function StorySession() {
     const isSameView = () =>
       currentStoryIdRef.current === targetStoryId && currentUserIdRef.current === targetUserId;
 
+    scrollerRef.current?.beginTurn();
+
     try {
       const res = await api.submitAction(
         targetStoryId,
@@ -291,23 +301,22 @@ export default function StorySession() {
         {
           onDelta: (chunk) => {
             if (!isSameView()) return;
-            const follow = isNearEnd();
             setLiveNarration((prev) => ({
               storyId: targetStoryId,
               text: (prev?.storyId === targetStoryId ? prev.text : '') + chunk,
             }));
-            if (follow) {
-              requestAnimationFrame(() => endRef.current?.scrollIntoView({ block: 'end', behavior: 'auto' }));
-            }
+            scrollerRef.current?.onContentUpdate();
           },
           onReset: () => {
-            if (isSameView()) setLiveNarration(null);
+            if (isSameView()) {
+              scrollerRef.current?.finishTurn();
+              setLiveNarration(null);
+            }
           },
         }
       );
       removePendingAction(targetUserId, targetStoryId, activeRec.clientActionId);
       if (!isSameView()) return;
-      const follow = isNearEnd();
       setLiveNarration(null);
       setPending((prev) => prev.filter((p) => p.clientActionId !== activeRec.clientActionId));
       setMessages((prev) => {
@@ -319,9 +328,8 @@ export default function StorySession() {
         return next;
       });
       setStory(res.story);
-      if (follow) {
-        setTimeout(() => endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }), 60);
-      }
+      // Clean stop with NO final snap or timeout jump.
+      scrollerRef.current?.finishTurn();
     } catch (err) {
       const is429 = err instanceof ApiError && err.status === 429;
       const waitSecs = is429 ? err.retryAfterSeconds || 2 : undefined;
@@ -334,6 +342,7 @@ export default function StorySession() {
       };
       upsertPendingAction(targetUserId, failedRec);
       if (!isSameView()) return;
+      scrollerRef.current?.finishTurn();
       setLiveNarration(null);
       setNowTick(Date.now());
       setPending((prev) => prev.map((p) => (p.clientActionId === failedRec.clientActionId ? failedRec : p)));
@@ -603,7 +612,7 @@ export default function StorySession() {
               </div>
             )}
 
-            <div className="space-y-7">
+            <div className="space-y-7 [overflow-anchor:none]">
               {messages.map((msg) => {
                 const showChapter = msg.chapter !== lastChapter;
                 lastChapter = msg.chapter;
@@ -731,81 +740,116 @@ export default function StorySession() {
                 );
               })}
 
-              {/* Pending & retry queue */}
-              {pending.map((item) => {
-                const waitRemaining = item.retryAt ? Math.max(0, Math.ceil((item.retryAt - nowTick) / 1000)) : 0;
-                return (
-                  <div
-                    key={item.clientActionId}
-                    className={`p-4 border space-y-2 ${
-                      item.status === 'pending'
-                        ? 'border-gold-500/45 bg-night-900'
-                        : 'border-red-500/45 bg-red-950/35'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="inline-flex items-center gap-2 text-parchment-100">
-                        {item.status === 'pending' ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-gold-400" />
-                            Sending {item.characterName}’s move…
-                          </>
-                        ) : (
-                          <>
-                            <AlertCircle className="h-3.5 w-3.5 text-red-300" />
-                            {item.status === 'rate_limited' ? 'Paused briefly' : 'Move not sent yet'}
-                          </>
-                        )}
-                      </span>
-                      {item.status !== 'pending' && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={submitting || waitRemaining > 0}
-                            onClick={() => void sendActionRecord(item)}
-                            className="btn-watch !min-h-[36px] !py-1 !px-3 !text-xs"
-                          >
-                            <RotateCw className="h-3 w-3" />
-                            {waitRemaining > 0 ? `Retry in ${waitRemaining}s` : 'Retry'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (id && user?.id) removePendingAction(user.id, id, item.clientActionId);
-                              setPending((prev) => prev.filter((p) => p.clientActionId !== item.clientActionId));
-                            }}
-                            className="min-h-[36px] px-2 text-xs text-steel-400 hover:text-parchment-100"
-                          >
-                            Dismiss
-                          </button>
+              {/* Pending & retry queue (matched pixel-for-pixel to confirmed blockquote & chapter divider geometry) */}
+              {(() => {
+                const baseActionCount = messages.filter((m) => m.role === 'action').length;
+                let prevChapter = lastChapter;
+                return pending.map((item, idx) => {
+                  const waitRemaining = item.retryAt ? Math.max(0, Math.ceil((item.retryAt - nowTick) / 1000)) : 0;
+                  const predictedChapter = Math.max(1, Math.floor((baseActionCount + idx) / 2) + 1);
+                  const showPredictedChapter = predictedChapter !== prevChapter;
+                  prevChapter = predictedChapter;
+                  const myChar = characters.find((c) => c.userId === user?.id);
+
+                  return (
+                    <div key={item.clientActionId} className="space-y-5">
+                      {showPredictedChapter && (
+                        <div className="chapter-rule pt-2" aria-label={`Chapter ${predictedChapter}`}>
+                          <span className="inline-flex items-center gap-2 font-display text-xs tracking-[0.2em] uppercase text-gold-400">
+                            <span className="w-1.5 h-1.5 rotate-45 bg-gold-500" aria-hidden="true" />
+                            Chapter {predictedChapter}
+                            <span className="w-1.5 h-1.5 rotate-45 bg-gold-500" aria-hidden="true" />
+                          </span>
                         </div>
                       )}
+                      <blockquote
+                        className={`border-l-2 px-4 sm:px-5 py-4 space-y-2.5 ${
+                          item.status === 'pending'
+                            ? 'border-gold-500/75 bg-night-900/75'
+                            : 'border-red-500/75 bg-red-950/35'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-h-[32px]">
+                          <FallbackImage
+                            src={myChar?.portraitUrl}
+                            alt={item.characterName}
+                            seed={myChar?.portraitSeed || item.characterName}
+                            className="w-8 h-8 rounded-full"
+                          />
+                          <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-display text-xs tracking-wide text-parchment-50">{item.characterName}</span>
+                            <span className="inline-flex items-center gap-1.5 text-xs text-steel-400">
+                              {item.status === 'pending' ? (
+                                <>
+                                  <Loader2 className="h-3 w-3 animate-spin text-gold-400" />
+                                  Sending…
+                                </>
+                              ) : (
+                                <>
+                                  <AlertCircle className="h-3 w-3 text-red-300" />
+                                  {item.status === 'rate_limited' ? 'Paused briefly' : 'Move not sent yet'}
+                                </>
+                              )}
+                            </span>
+                          </div>
+                          {item.status !== 'pending' && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={submitting || waitRemaining > 0}
+                                onClick={() => void sendActionRecord(item)}
+                                className="btn-watch !min-h-[32px] !py-0.5 !px-2.5 !text-xs"
+                              >
+                                <RotateCw className="h-3 w-3" />
+                                {waitRemaining > 0 ? `Retry in ${waitRemaining}s` : 'Retry'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (id && user?.id) removePendingAction(user.id, id, item.clientActionId);
+                                  setPending((prev) => prev.filter((p) => p.clientActionId !== item.clientActionId));
+                                }}
+                                className="min-h-[32px] px-2 text-xs text-steel-400 hover:text-parchment-100"
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <p className="font-prose italic text-[1.06rem] leading-relaxed text-parchment-200">{item.content}</p>
+                        {item.error && <p className="text-xs text-red-200/90">{item.error}</p>}
+                      </blockquote>
                     </div>
-                    <p className="font-prose italic text-base text-parchment-200">{item.content}</p>
-                    {item.error && <p className="text-xs text-red-200/90">{item.error}</p>}
-                  </div>
-                );
-              })}
+                  );
+                });
+              })()}
 
-              {/* Live progressive narrator card AFTER pending action so reading order is Action -> Reply */}
+              {/* Live progressive narrator card matched exactly to confirmed narrator section geometry */}
               {liveNarration && liveNarration.storyId === story.id && liveNarration.text.length > 0 && (
-                <section
-                  aria-live="polite"
-                  aria-label="Live narration"
-                  className="space-y-3 border-l border-gold-500/40 pl-4"
-                >
-                  <div className="font-prose text-[1.14rem] leading-[1.82] text-parchment-100 whitespace-pre-line">
-                    {liveNarration.text}
-                    <span
-                      aria-hidden="true"
-                      className="inline-block w-1.5 h-1.5 rounded-full bg-gold-400 ml-1.5 align-middle animate-pulse"
-                    />
-                  </div>
-                  <div className="text-xs text-steel-400">Narrator · writing…</div>
-                </section>
+                <div className="space-y-5">
+                  <section
+                    aria-live="polite"
+                    aria-label="Live narration"
+                    className="space-y-3 [overflow-anchor:none]"
+                  >
+                    <div
+                      data-testid="live-narration-prose"
+                      className="font-prose text-[1.14rem] leading-[1.82] text-parchment-100 whitespace-pre-line"
+                    >
+                      {liveNarration.text}
+                      <span
+                        aria-hidden="true"
+                        className="inline-block w-1.5 h-1.5 rounded-full bg-gold-400 ml-1.5 align-middle animate-pulse"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-steel-400 pt-1 min-h-[36px]">
+                      <span className="tracking-wide">Narrator · writing…</span>
+                    </div>
+                  </section>
+                </div>
               )}
 
-              <div ref={endRef} className="scroll-mb-36" />
+              <div ref={endRef} />
             </div>
           </article>
 
@@ -848,7 +892,7 @@ export default function StorySession() {
         </div>
 
         {/* Fixed bottom accessible action composer */}
-        <div className="sticky bottom-0 z-30 bg-night-950/95 backdrop-blur-md border-t border-night-600/80 px-3 sm:px-6 lg:px-8 py-3">
+        <div ref={composerRef} className="sticky bottom-0 z-30 bg-night-950/95 backdrop-blur-md border-t border-night-600/80 px-3 sm:px-6 lg:px-8 py-3">
           <div className="max-w-7xl mx-auto">
             <div className="max-w-reading">
               {isClosed ? (
