@@ -946,10 +946,12 @@ export default function StorySession() {
                       placeholder={`What does ${story.myCharacterName || 'your character'} do next?`}
                       className="flex-1 min-w-0 px-3.5 py-2.5 bg-night-900 border border-night-600 font-prose text-base text-parchment-100 placeholder:text-steel-500 focus:border-gold-500 resize-none"
                       onKeyDown={(e) => {
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleSubmit(e as unknown as React.FormEvent);
-                        }
+                        if (e.key !== 'Enter') return;
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.shiftKey || e.altKey) return;
+                        e.preventDefault();
+                        if (e.repeat || submitting || !draft.trim()) return;
+                        e.currentTarget.form?.requestSubmit();
                       }}
                     />
                     <button
