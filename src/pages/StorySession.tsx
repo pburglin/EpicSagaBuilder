@@ -1,3 +1,4 @@
+import SceneArt from '../components/SceneArt';
 import { cloud } from '../lib/cloud';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -642,9 +643,9 @@ export default function StorySession() {
                           {msg.content}
                         </div>
                         {cloud && showSceneArt && !story.isPrivate && (
-                          <img loading="lazy" referrerPolicy="no-referrer" alt="" className="w-full rounded"
+                          <SceneArt
                             src={'https://image.pollinations.ai/prompt/'+encodeURIComponent(story.imageStyle+' '+msg.content.slice(0,Number(import.meta.env.VITE_IMAGE_PROMPT_MAX_CHARS)||1024))}
-                            onError={e=>{e.currentTarget.hidden=true;}} />
+                          />
                         )}
                         <div className="flex items-center justify-between text-xs text-steel-400 pt-1">
                           <span className="inline-flex items-center gap-2">
